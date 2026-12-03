@@ -1,0 +1,208 @@
+"""Public mitmproxy hooks -> bounded, redacted NDJSON for the native inspector."""
+import asyncio
+import json
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+from urllib.parse import urlsplit
+from mitmproxy import http
+
+SENSITIVE = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
+BODY_LIMIT = 65536
+CAPTURE_DOMAINS = frozenset(filter(None, os.getenv("TRAFFICLAB_CAPTURE_DOMAINS", "").split(",")))
+
+
+def in_capture_scope(host):
+    hostname = host.lower()
+    return not CAPTURE_DOMAINS or any(
+        hostname.endswith(pattern[1:]) if pattern.startswith("*.") else hostname == pattern
+        for pattern in CAPTURE_DOMAINS
+    )
+
+LOCAL_RULE = json.loads(os.environ.get("TRAFFICLAB_LOCAL_RULE", "null"))
+
+
+def running():
+    print("TLREADY", flush=True)
+
+
+def headers(value):
+    return [[k, "[redacted]" if k.lower() in SENSITIVE else v] for k, v in value.items(multi=True)]
+
+
+def body(message):
+    if message is None or message.raw_content is None:
+        return "", False, True
+    raw = message.content or b""
+    mime = message.headers.get("content-type", "").lower()
+    textual = any(t in mime for t in ("text/", "json", "xml", "javascript", "x-www-form-urlencoded"))
+    if not textual and raw:
+        return "[Binary content: %d bytes]" % len(raw), len(raw) > BODY_LIMIT, False
+    return raw[:BODY_LIMIT].decode("utf-8", errors="replace"), len(raw) > BODY_LIMIT, False
+
+
+async def request(flow: http.HTTPFlow):
+    if flow.request.pretty_host == "trafficlab-probe.invalid":
+        if re.fullmatch(r"/[0-9a-f]{48}", flow.request.path):
+            flow.response = http.Response.make(200, json.dumps({
+                "service": "trafficlab-probe", "nonce": flow.request.path[1:]
+            }).encode(), {"Content-Type": "application/json", "Cache-Control": "no-store"})
+        else:
+            flow.response = http.Response.make(400, b"Invalid probe")
+
+        return
+    rule = matching_rule(flow)
+    if not rule or not in_capture_scope(flow.request.host):
+        return
+    if rule["action"] == "delay":
+        await asyncio.sleep(rule["delay"] / 1000)
+    elif rule["action"] == "map":
+        destination = rule.get("destination") or ""
+        target = urlsplit(destination)
+        if (target.scheme == "http" and target.hostname in {"localhost", "127.0.0.1", "::1"}
+                and target.port and not target.username and not target.password and not target.fragment):
+            flow.metadata["trafficlab_original_host"] = flow.request.host
+            flow.request.url = destination
+            flow.request.host_header = target.netloc
+    elif rule["action"] == "no-cache":
+        flow.request.headers.pop("if-none-match", None)
+        flow.request.headers.pop("if-modified-since", None)
+        flow.request.headers["Cache-Control"] = "no-cache"
+    elif rule["action"] == "breakpoint":
+        await pause_request(flow)
+    elif rule["action"] == "mock":
+        payload = b"" if rule["status"] in {204, 205, 304} else rule["body"].encode()
+        flow.response = http.Response.make(rule["status"], payload, {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-TrafficLab-Rule": "local-mock",
+        })
+
+
+def matching_rule(flow):
+    rule = LOCAL_RULE
+    if (rule and flow.request.scheme == "http" and
+            flow.request.host in {"127.0.0.1", "::1", "localhost"} and
+            flow.request.pretty_url == rule["url"] and flow.request.method == rule["method"]):
+        return rule
+    return None
+
+
+async def pause_request(flow, phase="request"):
+    directory = os.getenv("TRAFFICLAB_DECISIONS")
+    if not directory:
+        return
+    token = str(uuid.uuid4())
+    file = Path(directory) / token
+    message = flow.request if phase == "request" else flow.response
+    content, truncated, unavailable = body(message)
+    editable = (not truncated and not unavailable and not content.startswith("[Binary content:")
+                and (phase == "request" or
+                     (flow.request.method != "HEAD" and message.status_code not in {204, 205, 304})))
+    print("TLPENDING " + json.dumps({
+        "id": token, "method": flow.request.method, "url": flow.request.pretty_url,
+        "phase": phase, "editableBody": content if editable else None,
+    }), flush=True)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 30
+    try:
+        while loop.time() < deadline:
+            try:
+                decision = file.read_text()
+            except FileNotFoundError:
+                await asyncio.sleep(0.1)
+                continue
+            if decision == "continue":
+                return
+            if decision.startswith("edit\n") and editable:
+                replacement = decision[5:].encode()
+                if len(replacement) <= BODY_LIMIT:
+                    for header in ("etag", "digest", "content-md5", "content-digest"):
+                        message.headers.pop(header, None)
+                    message.content = replacement
+                    return
+            if decision == "cancel":
+                flow.response = http.Response.make(403, b"Request canceled in TrafficLab")
+                return
+            break
+        flow.response = http.Response.make(504, b"TrafficLab breakpoint timed out")
+    finally:
+        file.unlink(missing_ok=True)
+
+
+def emit(flow):
+    if flow.request.pretty_host == "trafficlab-probe.invalid" or not in_capture_scope(
+            flow.metadata.get("trafficlab_original_host", flow.request.host)):
+        return
+    request_body, request_truncated, request_unavailable = body(flow.request)
+    response_body, response_truncated, response_unavailable = body(flow.response)
+    end = flow.response.timestamp_end if flow.response else None
+    if end is None and flow.error:
+        end = flow.error.timestamp
+    start = flow.request.timestamp_start
+    event = {
+        "id": flow.id, "url": flow.request.pretty_url, "method": flow.request.method,
+        "status": flow.response.status_code if flow.response else 0,
+        "timestamp": start, "completedTimestamp": end, "durationMs": max(0, ((end or start) - start) * 1000),
+        "httpVersion": flow.request.http_version,
+        "requestHeaders": headers(flow.request.headers),
+        "responseHeaders": headers(flow.response.headers) if flow.response else [],
+        "requestBody": request_body, "responseBody": response_body,
+        "requestBodyTruncated": request_truncated, "responseBodyTruncated": response_truncated,
+        "requestBodyUnavailable": request_unavailable, "responseBodyUnavailable": response_unavailable,
+        "size": len(flow.response.raw_content or b"") if flow.response else 0,
+        "error": str(flow.error) if flow.error else ""
+    }
+    print("TLFLOW " + json.dumps(event, ensure_ascii=False), flush=True)
+
+
+async def response(flow: http.HTTPFlow):
+    rule = matching_rule(flow)
+    if rule and rule["action"] == "response-breakpoint" and in_capture_scope(flow.request.host):
+        await pause_request(flow, "response")
+    emit(flow)
+
+
+def error(flow: http.HTTPFlow):
+    emit(flow)
+
+
+def emit_tls_failure(data, phase):
+    """Record the connection even when no HTTP flow could be decoded."""
+    client, server = data.context.client, data.context.server
+    address = server.address
+    host = client.sni or server.sni or (address[0] if address else None)
+    if not host or host == "trafficlab-probe.invalid" or not in_capture_scope(host):
+        return
+    authority = f"[{host}]" if ":" in host else host
+    port = address[1] if address else 443
+    diagnostic = {
+        "phase": phase,
+        "sni": client.sni,
+        "destination": address,
+        "alpnOffers": [offer.decode("ascii", errors="replace") for offer in client.alpn_offers],
+        "tlsVersion": data.conn.tls_version,
+        "error": data.conn.error,
+    }
+    event = {
+        "id": f"{client.id}:{server.id}:tls:{phase}",
+        "url": f"https://{authority}:{port}",
+        "method": "TLS", "status": 0, "timestamp": client.timestamp_start,
+        "completedTimestamp": time.time(),
+        "durationMs": 0, "httpVersion": "TLS", "requestHeaders": [],
+        "responseHeaders": [], "requestBody": "", "responseBody": json.dumps(diagnostic, ensure_ascii=False),
+        "requestBodyTruncated": False, "responseBodyTruncated": False,
+        "requestBodyUnavailable": True, "responseBodyUnavailable": True,
+        "size": 0, "error": f"TLS handshake failed ({phase})",
+    }
+    print("TLFLOW " + json.dumps(event, ensure_ascii=False), flush=True)
+
+
+def tls_failed_client(data):
+    emit_tls_failure(data, "client")
+
+
+def tls_failed_server(data):
+    emit_tls_failure(data, "upstream")

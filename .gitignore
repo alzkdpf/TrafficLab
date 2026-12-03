@@ -1,0 +1,25 @@
+.build/
+.runtime/
+TrafficLab.app/
+__pycache__/
+*.pyc
+.DS_Store
+*.pem
+*.key
+*.p12
+
+# Private runtime data and locally captured traffic
+.env
+.env.*
+*.har
+*.pcap
+*.pcapng
+*.log
+*.sock
+*.sqlite*
+*.cer
+*.crt
+*.pfx
+*.mobileprovision
+/examples/*capture*
+/docs/MCP_E2E.json

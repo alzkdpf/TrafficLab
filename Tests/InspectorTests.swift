@@ -1,0 +1,212 @@
+import Testing
+import Foundation
+@testable import TrafficLab
+
+struct InspectorTests {
+    let sample: [String: Any] = [
+        "id": "flow-1", "url": "https://api.example.test/orders?q=한글", "method": "POST",
+        "status": 503, "timestamp": 1700000000.0, "durationMs": 123.0,
+        "httpVersion": "HTTP/2.0", "requestHeaders": [["Content-Type", "application/json"]],
+        "responseHeaders": [["Content-Type", "application/json"]],
+        "requestBody": "{}", "responseBody": "{\"error\":\"retry\"}",
+        "requestBodyTruncated": false, "responseBodyTruncated": false,
+        "requestBodyUnavailable": false, "responseBodyUnavailable": false,
+        "size": 17, "error": ""
+    ]
+
+    @MainActor func isolatedModel() -> AppModel {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        return AppModel(storageDirectory: directory)
+    }
+
+    @MainActor func fixture() throws -> AppModel {
+        let model = isolatedModel()
+        model.flows = [try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: sample))]
+        return model
+    }
+
+    @Test @MainActor func testFragmentedNDJSONAndDeduplication() throws {
+        let model = isolatedModel()
+        var bytes = Data("TLFLOW ".utf8)
+        bytes.append(try JSONSerialization.data(withJSONObject: sample))
+        bytes.append(10)
+        // Include fragmented UTF-8; decoding must wait for a complete line.
+        for b in bytes { model.receive(Data([b])) }
+        #expect(model.flows.count == 1)
+        #expect(model.flows.first?.status == 503)
+        model.receive(bytes)
+        #expect(model.flows.count == 1)
+    }
+
+    @Test @MainActor func testCombinedMethodStatusAndSearchFilters() throws {
+        let model = try fixture()
+        model.query = "API.EXAMPLE"
+        model.methodFilter = "POST"; model.statusFilter = "Errors"
+        #expect(model.filtered.count == 1)
+        model.statusFilter = "2xx"
+        #expect(model.filtered.isEmpty)
+        model.statusFilter = "All"; model.methodFilter = "GET"
+        #expect(model.filtered.isEmpty)
+        model.selection = "flow-1"
+        #expect(model.selectedFlow == nil)
+    }
+
+    @Test @MainActor func testJSONAndHARExportUseVisibleRows() throws {
+        let model = try fixture()
+        let json = try JSONSerialization.jsonObject(with: model.exportData("json")) as! [[String: Any]]
+        #expect(json.count == 1)
+        let har = try JSONSerialization.jsonObject(with: model.exportData("har")) as! [String: Any]
+        let log = har["log"] as! [String: Any]
+        #expect(log["version"] as? String == "1.2")
+        #expect((log["entries"] as! [[String: Any]]).count == 1)
+        model.query = "no-match"
+        let empty = try JSONSerialization.jsonObject(with: model.exportData("json")) as! [Any]
+        #expect(empty.isEmpty)
+    }
+
+    @Test @MainActor func testCSVQuotesAndFormulaProtection() throws {
+        let model = try fixture()
+        let csv = String(decoding: try model.exportData("csv"), as: UTF8.self)
+        #expect(csv.hasPrefix("method,url,status,duration_ms,size\r\n"))
+        #expect(csv.contains("\"POST\""))
+        #expect(csv.contains("\"503\""))
+        var unusual = sample
+        unusual["method"] = "+1"
+        unusual["url"] = "https://example.test/?q=\"quoted\",value"
+        model.flows = [try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: unusual))]
+        let guarded = String(decoding: try model.exportData("csv"), as: UTF8.self)
+        #expect(guarded.contains("\"'+1\""))
+        #expect(guarded.contains("\"\"quoted\"\""))
+    }
+
+    @Test @MainActor func testEngineReadinessIsSeparateFromProcessStart() {
+        let model = isolatedModel()
+        #expect(!model.engineReady)
+        model.receive(Data("engine starting\n".utf8))
+        #expect(!model.engineReady)
+        model.receive(Data("TLREADY\n".utf8))
+        #expect(model.engineReady)
+    }
+    @Test @MainActor func testMultipleMethodsAndReplayBody() throws {
+        let model = try fixture()
+        let flow = try #require(model.flows.first)
+        model.selectedMethods = ["GET", "POST"]
+        #expect(model.filtered.count == 1)
+        model.selectedMethods.remove("POST")
+        #expect(model.filtered.isEmpty)
+        #expect(flow.curlArguments?.suffix(2) == ["--data-raw", "{}"])
+        #expect(CapturedFlow.displayBody("{\"a\":1}", pretty: false) == "{\"a\":1}")
+        #expect(CapturedFlow.displayBody("{\"a\":1}", pretty: true).contains("\n"))
+        #expect(CapturedFlow.displayBody("plain text", pretty: true) == "plain text")
+    }
+    @Test @MainActor func testCaptureDomainParsing() {
+        #expect(AppModel.parseCaptureDomains("WWW.NAVER.COM, localhost, www.naver.com") == ["localhost", "www.naver.com"])
+        #expect(AppModel.parseCaptureDomains("*.naver.com") == ["*.naver.com"]
+        )
+        #expect(AppModel.parseCaptureDomains("www.*.naver.com") == nil)
+        #expect(AppModel.parseCaptureDomains("https://www.naver.com") == nil)
+        #expect(AppModel.parseCaptureDomains("   ") == [])
+    }
+    @Test @MainActor func testCaptureScopeUpdatesRowsAndSidebarWithoutDiscardingHistory() throws {
+        let model = try fixture()
+        let hosts = ["www.naver.com", "www.albamon.com", "albamon.com", "fakealbamon.com"]
+        model.flows = try hosts.map { host in
+            var entry = sample
+            entry["id"] = host
+            entry["url"] = "https://\(host)/"
+            return try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: entry))
+        }
+        model.captureDomains = "*.naver.com"
+        model.selectDomain("www.naver.com")
+        model.selection = "www.naver.com"
+
+        model.captureDomains = "albamon.com, *.albamon.com"
+
+        #expect(model.selectedDomain.isEmpty)
+        #expect(model.selection == nil)
+        #expect(model.filtered.map(\.host) == ["www.albamon.com", "albamon.com"])
+        #expect(model.domainGroups.map(\.domain) == ["albamon.com"])
+        #expect(model.flows.count == hosts.count)
+
+        model.captureDomains = ""
+        #expect(model.filtered.map(\.host) == hosts)
+    }
+
+    @Test @MainActor func testDomainNavigationClearsFiltersAndScopesRows() throws {
+        let model = try fixture()
+        let original = try #require(model.flows.first)
+        var other = sample
+        other["id"] = "other"
+        other["url"] = "https://www.naver.com/"
+        model.flows.append(try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: other)))
+        model.query = "no match"
+        model.selectDomain("www.naver.com")
+        #expect(model.filtered.map(\.id) == ["other"])
+        model.statusFilter = "3xx"
+        #expect(model.filtered.isEmpty)
+        model.selectDomain("www.naver.com")
+        #expect(model.filtered.map(\.id) == ["other"])
+        #expect(model.domainCounts.map(\.host).contains("www.naver.com"))
+        model.selectDomain("")
+        #expect(model.filtered.map(\.id) == [original.id, "other"])
+    }
+    @Test @MainActor func testResourceTypesPreferMIMEAndFilterMultipleSelections() throws {
+        let model = try fixture()
+        func flow(_ id: String, _ url: String, _ mime: String) throws -> CapturedFlow {
+            var entry = sample
+            entry["id"] = id
+            entry["url"] = url
+            entry["responseHeaders"] = [["content-type", mime]]
+            return try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: entry))
+        }
+        model.flows = try [
+            flow("webp", "https://assets.test/a.jpg", "image/webp; charset=utf-8"),
+            flow("jpg", "https://assets.test/a.JPEG?rev=2", "application/octet-stream"),
+            flow("png", "https://assets.test/dynamic", "image/png"),
+            flow("error", "https://assets.test/missing.jpg", "text/html")
+        ]
+        #expect(model.flows.map(\.resourceType) == ["WEBP", "JPG", "PNG", "HTML"])
+        model.selectedTypes = ["WEBP", "JPG"]
+        #expect(model.filtered.map(\.id) == ["webp", "jpg"])
+        model.selectDomain("assets.test")
+        #expect(model.filtered.count == 4)
+    }
+    @Test @MainActor func testHTTPStatusGroupsAndExactCodes() {
+        #expect(AppModel.statusMatches(103, filter: "1xx"))
+        #expect(AppModel.statusMatches(304, filter: "304"))
+        #expect(!AppModel.statusMatches(302, filter: "304"))
+        #expect(AppModel.statusMatches(404, filter: "4xx"))
+        #expect(AppModel.statusMatches(503, filter: "5xx"))
+        #expect(!AppModel.statusMatches(0, filter: "5xx"))
+        #expect(AppModel.statusMatches(0, filter: "0"))
+        #expect(!AppModel.validStatusFilter("4xxfoo"))
+    }
+    @Test @MainActor func testDomainGroupIncludesNestedHosts() throws {
+        let model = try fixture()
+        model.flows = try ["naver.com", "www.naver.com", "img.news.naver.com", "example.com"].map { host in
+            var entry = sample
+            entry["id"] = host
+            entry["url"] = "https://" + host + "/"
+            return try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: entry))
+        }
+        model.selectDomain("naver.com", includeSubdomains: true)
+        #expect(model.filtered.count == 3)
+        model.selectDomain("www.naver.com")
+        #expect(model.filtered.count == 1)
+        #expect(DomainGrouping.group(for: "a.example.co.uk") == "example.co.uk")
+        #expect(DomainGrouping.group(for: "127.0.0.1") == "127.0.0.1")
+    }
+    @Test func testCDNCacheEvidenceDoesNotInferHitsFromAge() {
+        let evidence = CacheEvidence.read([
+            ["cf-cache-status", "DYNAMIC"],
+            ["X-Cache", "Hit from cloudfront"],
+            ["X-Cache-Remote", "TCP_REFRESH_HIT from edge"],
+            ["Age", "120"]
+        ])
+        #expect(evidence.map(\.provider) == ["Cloudflare", "CloudFront", "Akamai"])
+        #expect(evidence.map(\.status) == ["DYNAMIC", "HIT", "REFRESH_HIT"])
+        #expect(CacheEvidence.read([["Age", "360"]]).isEmpty)
+        #expect(CacheEvidence.read([["X-Cache", "MISS"]]).first?.provider == "CDN")
+    }
+}

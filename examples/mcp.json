@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "trafficlab": {
+      "command": "/usr/bin/python3",
+      "args": [
+        "/absolute/path/to/TrafficLab.app/Contents/Resources/TrafficLab_TrafficLab.bundle/mcp_server.py"
+      ]
+    }
+  }
+}

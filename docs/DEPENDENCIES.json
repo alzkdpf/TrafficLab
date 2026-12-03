@@ -1,0 +1,367 @@
+{
+  "scope": "local macOS arm64 validation runtime; not a production distribution SBOM",
+  "packages": [
+    {
+      "name": "aioquic",
+      "version": "1.2.0",
+      "license": "BSD License",
+      "licenseFiles": [
+        "aioquic-1.2.0.dist-info/LICENSE"
+      ]
+    },
+    {
+      "name": "argon2-cffi",
+      "version": "25.1.0",
+      "license": "MIT",
+      "licenseFiles": [
+        "argon2_cffi-25.1.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "argon2-cffi-bindings",
+      "version": "26.2.0",
+      "license": "MIT",
+      "licenseFiles": [
+        "argon2_cffi_bindings-26.2.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "asgiref",
+      "version": "3.12.1",
+      "license": "BSD License",
+      "licenseFiles": [
+        "asgiref-3.12.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "attrs",
+      "version": "26.1.0",
+      "license": "MIT",
+      "licenseFiles": [
+        "attrs-26.1.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "bcrypt",
+      "version": "5.0.0",
+      "license": "Apache Software License",
+      "licenseFiles": [
+        "bcrypt-5.0.0.dist-info/LICENSE"
+      ]
+    },
+    {
+      "name": "blinker",
+      "version": "1.9.0",
+      "license": "MIT License",
+      "licenseFiles": [
+        "blinker-1.9.0.dist-info/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "brotli",
+      "version": "1.2.1",
+      "license": "See distribution license files",
+      "licenseFiles": [
+        "brotli-1.2.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "certifi",
+      "version": "2026.11.20",
+      "license": "Mozilla Public License 2.0 (MPL 2.0)",
+      "licenseFiles": [
+        "certifi-2026.11.20.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "cffi",
+      "version": "2.1.1",
+      "license": "MIT-0",
+      "licenseFiles": [
+        "cffi-2.1.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "click",
+      "version": "8.5.1",
+      "license": "BSD-3-Clause",
+      "licenseFiles": [
+        "click-8.5.1.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "cryptography",
+      "version": "50.0.2",
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "licenseFiles": [
+        "cryptography-50.0.2.dist-info/licenses/LICENSE",
+        "cryptography-50.0.2.dist-info/licenses/LICENSE.APACHE",
+        "cryptography-50.0.2.dist-info/licenses/LICENSE.BSD"
+      ]
+    },
+    {
+      "name": "Flask",
+      "version": "3.1.3",
+      "license": "BSD-3-Clause",
+      "licenseFiles": [
+        "flask-3.1.3.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0",
+      "license": "MIT License",
+      "licenseFiles": [
+        "h11-0.16.0.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "h2",
+      "version": "4.4.1",
+      "license": "MIT",
+      "licenseFiles": [
+        "h2-4.4.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "hpack",
+      "version": "4.2.0",
+      "license": "MIT",
+      "licenseFiles": [
+        "hpack-4.2.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "hyperframe",
+      "version": "6.1.0",
+      "license": "MIT License",
+      "licenseFiles": [
+        "hyperframe-6.1.0.dist-info/LICENSE"
+      ]
+    },
+    {
+      "name": "itsdangerous",
+      "version": "2.2.0",
+      "license": "BSD License",
+      "licenseFiles": [
+        "itsdangerous-2.2.0.dist-info/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "Jinja2",
+      "version": "3.1.6",
+      "license": "BSD License",
+      "licenseFiles": [
+        "jinja2-3.1.6.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "jsonschema",
+      "version": "4.25.1",
+      "license": "MIT",
+      "licenseFiles": [
+        "jsonschema-4.25.1.dist-info/licenses/COPYING"
+      ]
+    },
+    {
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "license": "MIT",
+      "licenseFiles": [
+        "jsonschema_specifications-2025.9.1.dist-info/licenses/COPYING"
+      ]
+    },
+    {
+      "name": "kaitaistruct",
+      "version": "0.11",
+      "license": "See distribution license files",
+      "licenseFiles": [
+        "kaitaistruct-0.11.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "ldap3",
+      "version": "2.9.1",
+      "license": "GNU Lesser General Public License v3 (LGPLv3)",
+      "licenseFiles": [
+        "ldap3-2.9.1.dist-info/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "MarkupSafe",
+      "version": "3.0.4",
+      "license": "BSD-3-Clause",
+      "licenseFiles": [
+        "markupsafe-3.0.4.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "mitmproxy",
+      "version": "12.3.0",
+      "license": "MIT License",
+      "licenseFiles": [
+        "mitmproxy-12.3.0.dist-info/LICENSE",
+        "mitmproxy/contrib/click/LICENSE.BSD-3",
+        "mitmproxy/contrib/kaitaistruct/LICENSE"
+      ]
+    },
+    {
+      "name": "mitmproxy-macos",
+      "version": "0.12.16",
+      "license": "MIT",
+      "licenseFiles": []
+    },
+    {
+      "name": "mitmproxy_rs",
+      "version": "0.12.16",
+      "license": "See distribution license files",
+      "licenseFiles": []
+    },
+    {
+      "name": "publicsuffix2",
+      "version": "2.20191221",
+      "license": "MIT License, Mozilla Public License 2.0 (MPL 2.0)",
+      "licenseFiles": [
+        "publicsuffix2/mpl-2.0.LICENSE"
+      ]
+    },
+    {
+      "name": "pyasn1",
+      "version": "0.6.5",
+      "license": "See distribution license files",
+      "licenseFiles": [
+        "pyasn1-0.6.5.dist-info/licenses/LICENSE.rst"
+      ]
+    },
+    {
+      "name": "pycparser",
+      "version": "3.12",
+      "license": "BSD-3-Clause",
+      "licenseFiles": [
+        "pycparser-3.12.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "pylsqpack",
+      "version": "0.3.24",
+      "license": "BSD-3-Clause",
+      "licenseFiles": [
+        "pylsqpack-0.3.24.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "pyOpenSSL",
+      "version": "26.5.1",
+      "license": "See distribution license files",
+      "licenseFiles": [
+        "pyopenssl-26.5.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "pyparsing",
+      "version": "3.3.3",
+      "license": "MIT",
+      "licenseFiles": [
+        "pyparsing-3.3.3.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "pyperclip",
+      "version": "1.11.0",
+      "license": "BSD License",
+      "licenseFiles": [
+        "pyperclip-1.11.0.dist-info/licenses/AUTHORS.txt",
+        "pyperclip-1.11.0.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "referencing",
+      "version": "0.37.0",
+      "license": "MIT",
+      "licenseFiles": [
+        "referencing-0.37.0.dist-info/licenses/COPYING"
+      ]
+    },
+    {
+      "name": "rpds-py",
+      "version": "2026.9.1",
+      "license": "MIT",
+      "licenseFiles": [
+        "rpds_py-2026.9.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "ruamel.yaml",
+      "version": "0.19.1",
+      "license": "MIT License",
+      "licenseFiles": [
+        "ruamel_yaml-0.19.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "service-identity",
+      "version": "26.1.0",
+      "license": "MIT",
+      "licenseFiles": [
+        "service_identity-26.1.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "sortedcontainers",
+      "version": "2.4.0",
+      "license": "Apache Software License",
+      "licenseFiles": [
+        "sortedcontainers-2.4.0.dist-info/LICENSE"
+      ]
+    },
+    {
+      "name": "tornado",
+      "version": "6.6.2",
+      "license": "Apache Software License",
+      "licenseFiles": [
+        "tornado-6.6.2.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0",
+      "license": "PSF-2.0",
+      "licenseFiles": [
+        "typing_extensions-4.16.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "urwid",
+      "version": "4.0.13",
+      "license": "LGPL-2.1-only",
+      "licenseFiles": [
+        "urwid-4.0.13.dist-info/licenses/COPYING"
+      ]
+    },
+    {
+      "name": "wcwidth",
+      "version": "0.9.5",
+      "license": "MIT License",
+      "licenseFiles": [
+        "wcwidth-0.9.5.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "Werkzeug",
+      "version": "3.1.9",
+      "license": "BSD-3-Clause",
+      "licenseFiles": [
+        "werkzeug-3.1.9.dist-info/licenses/LICENSE.txt",
+        "werkzeug/debug/shared/ICON_LICENSE.md"
+      ]
+    },
+    {
+      "name": "wsproto",
+      "version": "1.3.2",
+      "license": "MIT",
+      "licenseFiles": [
+        "wsproto-1.3.2.dist-info/licenses/LICENSE"
+      ]
+    }
+  ]
+}

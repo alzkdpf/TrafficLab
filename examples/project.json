@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "checkout-local",
+  "name": "Checkout local",
+  "projectRoot": ".",
+  "commands": [
+    {
+      "id": "inspect",
+      "name": "curl 버전 확인",
+      "mode": "argv",
+      "argv": ["/usr/bin/curl", "--version"],
+      "runtime": {"kind": "curl", "executable": "/usr/bin/curl"},
+      "certificatePolicy": "strict",
+      "timeoutSeconds": 30
+    },
+    {
+      "id": "custom",
+      "name": "커스텀 shell 명령 예시",
+      "mode": "shell",
+      "shell": "/bin/zsh",
+      "script": "printf '%s\\n' 'TrafficLab managed command' | /usr/bin/tr '[:lower:]' '[:upper:]'",
+      "workingDirectory": ".",
+      "runtime": {"kind": "python", "executable": "/usr/bin/python3"},
+      "certificatePolicy": "strict",
+      "environment": {"APP_ENV": "local"},
+      "timeoutSeconds": 30
+    }
+  ]
+}

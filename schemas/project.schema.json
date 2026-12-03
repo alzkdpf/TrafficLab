@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:trafficlab:project:1",
+  "title": "TrafficLab local project configuration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "name", "projectRoot", "commands"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"},
+    "name": {"type": "string", "minLength": 1, "maxLength": 120},
+    "projectRoot": {"type": "string", "minLength": 1},
+    "commands": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/command"}}
+  },
+  "$defs": {
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "mode", "runtime", "certificatePolicy"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$"},
+        "name": {"type": "string", "minLength": 1, "maxLength": 120},
+        "mode": {"enum": ["argv", "shell"]},
+        "argv": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "script": {"type": "string", "minLength": 1, "maxLength": 32768},
+        "shell": {"enum": ["/bin/zsh", "/bin/bash"]},
+        "workingDirectory": {"type": "string", "minLength": 1, "default": "."},
+        "runtime": {
+          "type": "object", "additionalProperties": false,
+          "required": ["kind", "executable"],
+          "properties": {
+            "kind": {"enum": ["node", "python", "curl", "custom"]},
+            "executable": {"type": "string", "pattern": "^/"}
+          }
+        },
+        "certificatePolicy": {"const": "strict"},
+        "environment": {
+          "type": "object", "default": {},
+          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+          "additionalProperties": {"type": "string"}
+        },
+        "timeoutSeconds": {"type": ["integer", "null"], "minimum": 1, "maximum": 86400, "default": 300}
+      },
+      "oneOf": [
+        {"properties": {"mode": {"const": "argv"}}, "required": ["argv"], "not": {"anyOf": [{"required": ["script"]}, {"required": ["shell"]}]}},
+        {"properties": {"mode": {"const": "shell"}}, "required": ["script", "shell"], "not": {"required": ["argv"]}}
+      ]
+    }
+  }
+}
