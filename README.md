@@ -2,9 +2,17 @@
 
 TrafficLab은 프로젝트 실행, HTTPS 트래픽 검사·변경, hosts 환경 전환, Claude·Codex 및 Chrome 테스트를 통합하는 macOS 개발 도구의 가칭입니다. 이 폴더에는 네이티브 데스크톱 MVP와 구현자가 인계받을 수 있는 명세가 있습니다. 현재 앱은 실제 호출 목록·검색·필터·상세·출력과 프로젝트 커스텀 명령 실행을 제공합니다. hosts·규칙 편집·AI·Chrome 자동화는 후속 단계입니다.
 
+## macOS 설치
+
+[TrafficLab DMG 다운로드](https://github.com/alzkdpf/TrafficLab/releases/latest/download/TrafficLab-0.1.0-macOS-arm64.dmg) · [릴리스 및 SHA-256](https://github.com/alzkdpf/TrafficLab/releases/latest)
+
+Apple Silicon Mac용 빌드입니다. DMG를 열고 **TrafficLab.app**을 **Applications**로 드래그하세요. 캡처 엔진과 Python이 포함되어 있습니다. Chrome 연동에는 Google Chrome, Chrome DevTools MCP에는 Node.js와 npx가 필요합니다.
+
+이 빌드는 ad-hoc 서명으로 배포됩니다. Apple 공증이 없어 첫 실행에서 macOS의 개발자 확인 안내가 표시될 수 있습니다. [Apple의 앱 열기 안내](https://support.apple.com/ko-kr/102445)
+
 ## 데스크톱 앱 실행
 
-`TrafficLab.app`을 열어 사용합니다. 이 Mac용 개발 빌드이며 일반 배포용 서명·공증판은 아닙니다. 인접 `.runtime`에 준비한 mitmproxy를 자동 탐색합니다. 경로가 다르면 앱의 `엔진 설정`에서 mitmdump·Python 실행 파일을 선택하세요.
+일반 캡처는 **캡처 시작 → 캡처용 Chrome 열기** 순서로 사용합니다. 등록한 프로젝트에서 명령을 실행하려면 아래 순서를 따릅니다.
 
 1. `프로젝트 등록`에서 폴더·Shell 명령·검증 런타임을 저장합니다.
 2. `캡처 시작` 후 `프로젝트 실행`을 누릅니다. TLS 사전 검사 후 명령을 실행합니다.
@@ -14,7 +22,7 @@ TrafficLab은 프로젝트 실행, HTTPS 트래픽 검사·변경, hosts 환경 
 
 프로젝트 외부의 앱·브라우저는 프록시를 127.0.0.1:8899로 지정하고 필요 시 앱 CA를 신뢰해야 합니다. 이 버전은 시스템 설정을 자동 변경하지 않습니다. 본문 표시 한도·HAR 정확도·저장 범위는 유지보수 문서를 확인하세요.
 
-소스 빌드: `bash scripts/build-app.sh`.
+소스에서 앱을 빌드하려면 `bash scripts/build-app.sh`, 설치용 DMG를 만들려면 Apple Silicon Mac에서 `bash scripts/build-dmg.sh`를 실행하세요.
 
 ## 읽는 순서
 

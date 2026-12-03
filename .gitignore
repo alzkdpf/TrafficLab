@@ -23,3 +23,7 @@ __pycache__/
 *.mobileprovision
 /examples/*capture*
 /docs/MCP_E2E.json
+
+# Generated macOS installers
+/dist/
+*.dmg

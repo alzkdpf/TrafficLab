@@ -1,16 +1,25 @@
 #!/bin/bash
 set -euo pipefail
 project_root="$(cd "$(dirname "$0")/.." && pwd)"
-build_args=(--package-path "$project_root" --build-system native)
+build_args=(--package-path "$project_root" --build-system native --configuration "${TRAFFICLAB_BUILD_CONFIGURATION:-debug}")
 # The host CLT's 27.x SDK declares SwiftUI macros without shipping their plugin.
 # Use the installed 26.5 SDK when available; no downloaded toolchain is required.
+if [[ "${TRAFFICLAB_BUILD_CONFIGURATION:-debug}" == release ]]; then
+    build_args+=(-Xswiftc -DTRAFFICLAB_PACKAGED)
+    if [[ -n "${TRAFFICLAB_SWIFT_SCRATCH:-}" ]]; then
+        build_args+=(--scratch-path "$TRAFFICLAB_SWIFT_SCRATCH")
+    fi
+fi
 sdk_path="/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
 if [ -d "$sdk_path" ]; then build_args+=(--sdk "$sdk_path"); fi
 swift build "${build_args[@]}"
 bin_path="$(swift build "${build_args[@]}" --show-bin-path)"
-app_path="$project_root/TrafficLab.app"
+app_path="${TRAFFICLAB_APP_PATH:-$project_root/TrafficLab.app}"
 mkdir -p "$app_path/Contents/MacOS" "$app_path/Contents/Resources"
 cp "$bin_path/TrafficLab" "$app_path/Contents/MacOS/TrafficLab"
+if [[ "${TRAFFICLAB_BUILD_CONFIGURATION:-debug}" == release ]]; then
+    strip -S -x "$app_path/Contents/MacOS/TrafficLab"
+fi
 for bundle in "$bin_path"/*.bundle; do
     if [ -d "$bundle" ]; then
         destination="$app_path/Contents/Resources/$(basename "$bundle")"

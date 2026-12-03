@@ -208,13 +208,24 @@ final class AppModel: ObservableObject {
         persistsCaptureDomains = storageDirectory == nil
         dataDirectory = storageDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("TrafficLab", isDirectory: true)
-        enginePath = UserDefaults.standard.string(forKey: "enginePath")
-            ?? ProcessInfo.processInfo.environment["TRAFFICLAB_MITMDUMP"]
-            ?? [Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(".runtime/bin/mitmdump").path,
-                "/opt/homebrew/bin/mitmdump", "/usr/local/bin/mitmdump"].first {
-                FileManager.default.isExecutableFile(atPath: $0)
-            } ?? ""
-        pythonPath = UserDefaults.standard.string(forKey: "pythonPath") ?? "/usr/bin/python3"
+        let resources = Bundle.main.resourceURL
+        let engineCandidates: [String?] = [
+            UserDefaults.standard.string(forKey: "enginePath"),
+            ProcessInfo.processInfo.environment["TRAFFICLAB_MITMDUMP"],
+            resources?.appendingPathComponent("mitmdump").path,
+            Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(".runtime/bin/mitmdump").path,
+            "/opt/homebrew/bin/mitmdump", "/usr/local/bin/mitmdump"
+        ]
+        enginePath = engineCandidates.compactMap { $0 }.first {
+            FileManager.default.isExecutableFile(atPath: $0)
+        } ?? ""
+        let pythonCandidates: [String?] = [
+            UserDefaults.standard.string(forKey: "pythonPath"),
+            resources?.appendingPathComponent("python/bin/python3.14").path
+        ]
+        pythonPath = pythonCandidates.compactMap { $0 }.first {
+            FileManager.default.isExecutableFile(atPath: $0)
+        } ?? "/usr/bin/python3"
         do {
             try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true,
                                                    attributes: [.posixPermissions: 0o700])
@@ -268,7 +279,11 @@ final class AppModel: ObservableObject {
     var resources: URL {
         if let path = Bundle.main.resourceURL?.appendingPathComponent("TrafficLab_TrafficLab.bundle"),
            let bundled = Bundle(url: path), let url = bundled.resourceURL { return url }
+        #if TRAFFICLAB_PACKAGED
+        return Bundle.main.resourceURL!.appendingPathComponent("TrafficLab_TrafficLab.bundle")
+        #else
         return Bundle.module.resourceURL!
+        #endif
     }
 
     func resource(_ name: String) -> URL {
