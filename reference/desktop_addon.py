@@ -21,6 +21,7 @@ def in_capture_scope(host):
         for pattern in CAPTURE_DOMAINS
     )
 
+HOST_ROUTES = json.loads(os.environ.get("TRAFFICLAB_HOST_ROUTES", "{}"))
 LOCAL_RULE = json.loads(os.environ.get("TRAFFICLAB_LOCAL_RULE", "null"))
 
 
@@ -52,6 +53,16 @@ async def request(flow: http.HTTPFlow):
         else:
             flow.response = http.Response.make(400, b"Invalid probe")
 
+        return
+    target = HOST_ROUTES.get(flow.request.host.lower())
+    if target and in_capture_scope(flow.request.host):
+        flow.metadata["trafficlab_original_host"] = flow.request.host
+        flow.metadata["trafficlab_original_url"] = flow.request.pretty_url
+        authority = flow.request.host_header
+        flow.request.scheme = "http"
+        flow.request.host = target["host"]
+        flow.request.port = target["port"]
+        flow.request.host_header = authority
         return
     rule = matching_rule(flow)
     if not rule or not in_capture_scope(flow.request.host):
@@ -143,7 +154,7 @@ def emit(flow):
         end = flow.error.timestamp
     start = flow.request.timestamp_start
     event = {
-        "id": flow.id, "url": flow.request.pretty_url, "method": flow.request.method,
+        "id": flow.id, "url": flow.metadata.get("trafficlab_original_url", flow.request.pretty_url), "method": flow.request.method,
         "status": flow.response.status_code if flow.response else 0,
         "timestamp": start, "completedTimestamp": end, "durationMs": max(0, ((end or start) - start) * 1000),
         "httpVersion": flow.request.http_version,

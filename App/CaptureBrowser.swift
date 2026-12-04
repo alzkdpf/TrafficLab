@@ -6,7 +6,7 @@ extension AppModel {
         dataDirectory.appendingPathComponent("capture-chrome-devtools", isDirectory: true)
     }
 
-    func openCaptureBrowser() {
+    func openCaptureBrowser(at url: URL? = nil) {
         guard replayAvailable else { return }
         guard let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") else {
             alert = "Google Chrome을 찾을 수 없습니다."
@@ -30,7 +30,7 @@ extension AppModel {
             "--proxy-bypass-list=<-loopback>",
             "--no-first-run",
             "--no-default-browser-check",
-            "about:blank"
+            url?.absoluteString ?? "about:blank"
         ]
         NSWorkspace.shared.openApplication(at: chrome, configuration: config) { [weak self] app, error in
             DispatchQueue.main.async {

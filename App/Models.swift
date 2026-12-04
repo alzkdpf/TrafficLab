@@ -65,9 +65,10 @@ final class AppModel: ObservableObject {
     var scopedFlows: [CapturedFlow] {
         guard project == nil, let patterns = Self.parseCaptureDomains(captureDomains),
               !patterns.isEmpty else { return flows }
+        let routedHosts = usesLocalCapture ? [] : Set(activeHostsProfile?.routes.keys.map { $0 } ?? [])
         return flows.filter { flow in
             let host = flow.host.lowercased()
-            return patterns.contains { pattern in
+            return routedHosts.contains(host) || patterns.contains { pattern in
                 pattern.hasPrefix("*.") ? host.hasSuffix(pattern.dropFirst()) : host == pattern
             }
         }
@@ -149,18 +150,127 @@ final class AppModel: ObservableObject {
             guard project == nil, let patterns = Self.parseCaptureDomains(captureDomains),
                   patterns != Self.parseCaptureDomains(oldValue) else { return }
             selectDomain("")
-            guard capturing, let engine, !restartForDomainChange else { return }
-            restartForDomainChange = true
-            engineReady = false
-            status = "검사 도메인 적용 중"
-            engine.terminate()
+            refreshSimulatorProxyDomains()
+            restartCaptureForSettings()
         }
     }
 
-    private let persistsCaptureDomains: Bool
-    private var restartForDomainChange = false
+    @Published private(set) var simulatorProxy: SimulatorProxy?
 
-    static func parseCaptureDomains(_ input: String) -> [String]? {
+    var configuredSimulatorDomains: Set<String> {
+        var domains = Set(Self.parseCaptureDomains(captureDomains) ?? [])
+        domains.formUnion(activeHostsProfile?.routes.keys.map { $0 } ?? [])
+        return domains
+    }
+
+    private func refreshSimulatorProxyDomains() {
+        guard let proxy = simulatorProxy else { return }
+        let domains = configuredSimulatorDomains
+        guard !domains.isEmpty else { disableSimulatorProxy(); return }
+        do {
+            try proxy.updateHosts(domains)
+            simulatorProxy = proxy
+        } catch {
+            disableSimulatorProxy()
+            alert = error.localizedDescription
+        }
+    }
+
+    func enableSimulatorProxy(for hosts: Set<String>) async throws {
+        if simulatorProxy?.hosts == hosts && simulatorProxy?.isApplied == true { return }
+        if let simulatorProxy { try simulatorProxy.disable(); self.simulatorProxy = nil }
+        let proxy = try await SimulatorProxy.enable(hosts: hosts, proxyPort: port)
+        simulatorProxy = proxy
+        guard replayAvailable else {
+            disableSimulatorProxy()
+            return
+        }
+        status = "시뮬레이터 프록시 켜짐 · \(proxy.networkService)"
+    }
+
+    func disableSimulatorProxy() {
+        guard let simulatorProxy else { return }
+        do {
+            try simulatorProxy.disable()
+            self.simulatorProxy = nil
+            status = "시뮬레이터 프록시 꺼짐"
+        } catch {
+            alert = error.localizedDescription
+        }
+    }
+
+    func includeSimulatorHost(_ host: String) -> Bool {
+        let host = host.lowercased()
+        guard project == nil, let patterns = Self.parseCaptureDomains(captureDomains),
+              !patterns.isEmpty else { return true }
+        if activeHostsProfile?.routes[host] != nil || patterns.contains(where: { pattern in
+            pattern.hasPrefix("*.") ? host.hasSuffix(pattern.dropFirst()) : host == pattern
+        }) { return true }
+        guard Self.parseCaptureDomains(host) == [host], patterns.count < 100 else {
+            alert = "검사 도메인에서 \(host)을(를) 추가하거나 검사 목록을 비운 뒤 다시 시도하세요."
+            return false
+        }
+        captureDomains = (patterns + [host]).joined(separator: ", ")
+        return true
+    }
+
+    func waitForSimulatorFlow(host: String, since timestamp: Double) async -> CapturedFlow? {
+        var failedTLS: CapturedFlow?
+        for _ in 0..<60 {
+            let matching = flows.reversed().filter {
+                $0.host.caseInsensitiveCompare(host) == .orderedSame
+                    && ($0.completedTimestamp ?? $0.timestamp) >= timestamp
+            }
+            if let http = matching.first(where: { $0.method != "TLS" }) { return http }
+            failedTLS = matching.first ?? failedTLS
+            guard capturing else { break }
+            do { try await Task.sleep(for: .milliseconds(250)) }
+            catch { break }
+        }
+        return failedTLS
+    }
+
+    private let persistsCaptureDomains: Bool
+    private var restartForSettings = false
+
+    @Published private(set) var activeHostsProfile: HostsProfile?
+    var hostsProfilesURL: URL { dataDirectory.appendingPathComponent("hosts-profiles.json") }
+
+    func applyHostsProfile(_ profile: HostsProfile?) {
+        activeHostsProfile = profile
+        if persistsCaptureDomains {
+            UserDefaults.standard.set(profile?.id.uuidString, forKey: "activeHostsProfile")
+        }
+        selectDomain("")
+        refreshSimulatorProxyDomains()
+        if !usesLocalCapture { restartCaptureForSettings() }
+    }
+
+    private func restartCaptureForSettings() {
+        guard capturing, let engine, !restartForSettings else { return }
+        restartForSettings = true
+        engineReady = false
+        status = "캡처 설정 적용 중"
+        engine.terminate()
+    }
+
+    func prepareProxyCapture() async -> Bool {
+        guard !usesLocalCapture else {
+            alert = "브라우저를 프록시로 캡처하려면 캡처를 중지하고 HTTP 프록시 모드를 선택하세요."
+            return false
+        }
+        if !capturing { startCapture() }
+        for _ in 0..<100 {
+            if replayAvailable { return true }
+            guard capturing else { return false }
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch { return false }
+        }
+        alert = "프록시가 준비되지 않았습니다. 실행 로그를 확인하세요."
+        return false
+    }
+
+    nonisolated static func parseCaptureDomains(_ input: String) -> [String]? {
         let entries = input.lowercased().split { $0.isWhitespace || $0 == "," }.map(String.init)
         let pattern = #"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"#
         guard entries.count <= 100, entries.allSatisfy({
@@ -244,7 +354,17 @@ final class AppModel: ObservableObject {
         if storageDirectory == nil {
             captureDomains = UserDefaults.standard.string(forKey: "captureDomains") ?? ""
         }
-        if storageDirectory == nil && mcpEnabled { startMCP() }
+        if storageDirectory == nil,
+           let id = UserDefaults.standard.string(forKey: "activeHostsProfile"),
+           let data = try? Data(contentsOf: hostsProfilesURL),
+           let profiles = try? JSONDecoder().decode([HostsProfile].self, from: data) {
+            activeHostsProfile = profiles.first { $0.id.uuidString == id }
+        }
+        if storageDirectory == nil {
+            do { try SimulatorProxy.restoreInterruptedSession() }
+            catch { alert = error.localizedDescription }
+            if mcpEnabled { startMCP() }
+        }
     }
 
     var project: RegisteredProject? { projects.first { $0.id == projectID } }
@@ -325,7 +445,7 @@ final class AppModel: ObservableObject {
         let offset = min(matched.count, max(0, args["offset"] as? Int ?? 0))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.0", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.1", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]
@@ -431,13 +551,18 @@ final class AppModel: ObservableObject {
                 }
                 arguments += ["--mode", mode]
             }
+            let routes = usesLocalCapture ? [:] : activeHostsProfile?.routes ?? [:]
+            guard !routes.values.contains(where: { $0.port == port }) else {
+                alert = "로컬 서버의 포트를 TrafficLab 프록시 포트와 다르게 설정하세요."
+                return
+            }
             var domains: [String] = []
             if project == nil {
                 guard let parsed = Self.parseCaptureDomains(captureDomains) else {
                     alert = "도메인 이름만 입력하세요. URL·포트 대신 도메인 또는 *.example.com 형식을 사용하세요."
                     return
                 }
-                domains = parsed
+                domains = parsed.isEmpty ? [] : Set(parsed).union(routes.keys).sorted()
                 for domain in domains {
                     let wildcard = domain.hasPrefix("*.")
                     let host = wildcard ? String(domain.dropFirst(2)) : domain
@@ -449,6 +574,7 @@ final class AppModel: ObservableObject {
             proc.arguments = arguments
             var env = ProcessInfo.processInfo.environment
             env["TRAFFICLAB_CAPTURE_DOMAINS"] = domains.joined(separator: ",")
+            env["TRAFFICLAB_HOST_ROUTES"] = String(decoding: try JSONEncoder().encode(routes), as: UTF8.self)
             env["PYTHONUNBUFFERED"] = "1"
             env["PYTHONDONTWRITEBYTECODE"] = "1"
             env.removeValue(forKey: "TRAFFICLAB_LOCAL_RULE")
@@ -491,8 +617,9 @@ final class AppModel: ObservableObject {
                     self.stopCommand()
                     self.engine = nil
                     self.clearPendingRequests()
-                    if self.restartForDomainChange {
-                        self.restartForDomainChange = false
+                    if !self.restartForSettings { self.disableSimulatorProxy() }
+                    if self.restartForSettings {
+                        self.restartForSettings = false
                         self.startCapture()
                     }
                 }
@@ -515,8 +642,9 @@ final class AppModel: ObservableObject {
     }
 
     func stopCapture() {
-        let alreadyStopping = restartForDomainChange
-        restartForDomainChange = false
+        disableSimulatorProxy()
+        let alreadyStopping = restartForSettings
+        restartForSettings = false
         stopCommand()
         guard !alreadyStopping else { return }
         engine?.terminate()

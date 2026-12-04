@@ -43,10 +43,10 @@ cat > "$app_path/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>TrafficLab</string>
 <key>CFBundleIdentifier</key><string>dev.trafficlab.desktop</string>
-<key>CFBundleIconFile</key><string>TrafficLab.icns</string>
+<key>CFBundleIconFile</key><string>TrafficLab</string>
 <key>CFBundleName</key><string>TrafficLab</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleShortVersionString</key><string>0.1.1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSDocumentsFolderUsageDescription</key><string>등록한 로컬 프로젝트와 개발용 프록시 엔진을 읽고 실행하는 데 사용합니다.</string>

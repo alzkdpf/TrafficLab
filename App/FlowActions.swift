@@ -4,8 +4,8 @@ import Foundation
 extension CapturedFlow {
     static func displayBody(_ body: String, pretty: Bool) -> String {
         guard pretty, let data = body.data(using: .utf8),
-              let value = try? JSONSerialization.jsonObject(with: data),
-              let formatted = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+              let value = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed),
+              let formatted = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])
         else { return body }
         return String(decoding: formatted, as: UTF8.self)
     }

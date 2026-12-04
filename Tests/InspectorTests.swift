@@ -26,6 +26,39 @@ struct InspectorTests {
         return model
     }
 
+    @Test func testHostsProfileUsesLocalRoutesAndKeepsItsBrowserURL() {
+        let profile = HostsProfile(name: "Development", contents: """
+            127.0.0.1:3000 APP.example.test api.example.test # comment
+            [::1]:4000 ipv6.example.test
+            192.0.2.1 outside.example.test
+            127.0.0.1:65536 invalid.example.test
+            127.0.0.1 blocked.local
+            """, testHost: "api.example.test")
+        #expect(Set(profile.routes.keys) == ["app.example.test", "api.example.test", "ipv6.example.test"])
+        #expect(profile.routes["app.example.test"]?.port == 3000)
+        #expect(profile.routes["ipv6.example.test"]?.host == "::1")
+        #expect(profile.testURL?.absoluteString == "https://api.example.test")
+    }
+
+    @Test func testSimulatorSelectsAnAvailableBootedPhone() throws {
+        let devices = Data("""
+        {"devices":{
+            "com.apple.CoreSimulator.SimRuntime.iOS-26-2":[
+                {"udid":"new-phone","name":"iPhone","state":"Shutdown","isAvailable":true},
+                {"udid":"unavailable","name":"iPhone","state":"Booted","isAvailable":false}
+            ],
+            "com.apple.CoreSimulator.SimRuntime.iOS-26-1":[
+                {"udid":"booted-phone","name":"iPhone","state":"Booted","isAvailable":true}
+            ],
+            "com.apple.CoreSimulator.SimRuntime.tvOS-26-2":[
+                {"udid":"tv","name":"Apple TV","state":"Booted","isAvailable":true}
+            ]
+        }}
+        """.utf8)
+        #expect(try SimulatorDevice.preferred(from: devices)?.udid == "booted-phone")
+        #expect(try SimulatorDevice.preferred(from: Data(#"{"devices":{}}"#.utf8)) == nil)
+    }
+
     @Test @MainActor func testFragmentedNDJSONAndDeduplication() throws {
         let model = isolatedModel()
         var bytes = Data("TLFLOW ".utf8)

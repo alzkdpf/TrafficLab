@@ -24,9 +24,15 @@ struct TrafficLabApp: App {
     }
 }
 
+private enum TrafficLabIcon {
+    static let image = Bundle.main.url(forResource: "TrafficLab", withExtension: "icns")
+        .flatMap { NSImage(contentsOf: $0) }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let icon = TrafficLabIcon.image { NSApp.applicationIconImage = icon }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -37,6 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct MainView: View {
     @ObservedObject var model: AppModel
+    @State private var enablingSimulatorProxy = false
+    @State private var openingSimulator = false
     @State private var showHosts = false
     @State private var certificateToTrust: CaptureCertificateTrust?
     @State private var installingCertificate = false
@@ -67,8 +75,15 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView {
             VStack(alignment: .leading, spacing: 0) {
-                Label("TrafficLab", systemImage: "network")
-                    .font(.title2.weight(.semibold)).padding(20)
+                Label {
+                    Text("TrafficLab").font(.title2.weight(.semibold))
+                } icon: {
+                    if let icon = TrafficLabIcon.image {
+                        Image(nsImage: icon).resizable().scaledToFit().frame(width: 30, height: 30)
+                    } else {
+                        Image(systemName: "network")
+                    }
+                }.padding(20)
                 Divider()
                 VStack(alignment: .leading, spacing: 12) {
                     Picker("캡처 방식", selection: $model.localCapture) {
@@ -87,13 +102,42 @@ struct MainView: View {
                     }
                     if !model.usesLocalCapture {
                         Button {
-                            model.openCaptureBrowser()
+                            if let url = model.activeHostsProfile?.testURL {
+                                Task {
+                                    if await model.prepareProxyCapture() { model.openCaptureBrowser(at: url) }
+                                }
+                            } else {
+                                model.openCaptureBrowser()
+                            }
                         } label: {
                             Label("캡처용 Chrome 열기", systemImage: "globe")
-                        }.disabled(!model.replayAvailable)
+                        }.disabled(!model.replayAvailable && model.activeHostsProfile?.testURL == nil)
                         Text("일반 브라우저 창은 시스템 프록시를 설정해야 수집됩니다.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    Toggle("시뮬레이터 프록시", isOn: Binding(
+                        get: { model.simulatorProxy != nil },
+                        set: { enabled in
+                            if enabled { enableSimulatorProxy() }
+                            else { model.disableSimulatorProxy() }
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .disabled(enablingSimulatorProxy || openingSimulator ||
+                              (model.simulatorProxy == nil && simulatorDomains.isEmpty))
+                    if enablingSimulatorProxy {
+                        Text("프록시 연결 중…").font(.caption).foregroundStyle(.secondary)
+                    } else if let proxy = model.simulatorProxy {
+                        Text(proxy.networkService + " · " + proxy.hosts.sorted().joined(separator: ", "))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    } else if simulatorDomains.isEmpty {
+                        Text("검사 도메인이나 Hosts 프로필을 추가하면 켤 수 있습니다.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button { openSimulator() } label: {
+                        Label(openingSimulator ? "시뮬레이터 여는 중…" : "iOS Simulator 열기", systemImage: "iphone")
+                    }
+                    .disabled(enablingSimulatorProxy || openingSimulator)
                     Text("HTTPS 본문을 검사하려면 클라이언트에서 캡처 CA를 신뢰해야 합니다.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button {
@@ -202,7 +246,7 @@ struct MainView: View {
                 }
             }.padding(24).frame(width: 500)
         }
-        .sheet(isPresented: $showHosts) { HostsEditor(directory: model.dataDirectory) }
+        .sheet(isPresented: $showHosts) { HostsEditor(model: model) }
         .confirmationDialog("저장된 요청을 다시 전송할까요?", isPresented: Binding(
             get: { retryFlow != nil }, set: { if !$0 { retryFlow = nil } }
         ), presenting: retryFlow) { flow in
@@ -438,6 +482,81 @@ struct MainView: View {
         }
     }
 
+    private func httpURL(_ value: String) -> URL? {
+        guard let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
+    }
+
+    private var simulatorTarget: URL? {
+        model.activeHostsProfile?.testURL ?? httpURL(model.selectedFlow?.url ?? "")
+    }
+
+    private var simulatorDomains: Set<String> {
+        var domains = model.configuredSimulatorDomains
+        if let host = simulatorTarget?.host?.lowercased(), AppModel.parseCaptureDomains(host) == [host] {
+            domains.insert(host)
+        }
+        return domains
+    }
+
+    private func enableSimulatorProxy() {
+        let domains = simulatorDomains
+        let target = simulatorTarget
+        guard !domains.isEmpty else { return }
+        enablingSimulatorProxy = true
+        Task {
+            defer { enablingSimulatorProxy = false }
+            if let host = target?.host, !model.includeSimulatorHost(host) { return }
+            guard await model.prepareProxyCapture() else { return }
+            do { try await model.enableSimulatorProxy(for: domains) }
+            catch { model.alert = error.localizedDescription }
+        }
+    }
+
+    private func openSimulator() {
+        let target = simulatorTarget
+        openingSimulator = true
+        Task {
+            defer { openingSimulator = false }
+            do {
+                let capturesTarget = target.map {
+                    SimulatorBrowser.canUseSystemProxy(for: $0, port: model.port)
+                } ?? false
+                let needsRoute = model.activeHostsProfile?.testURL != nil
+                let url = needsRoute && !capturesTarget ? nil : target
+                if capturesTarget, let host = url?.host {
+                    guard model.includeSimulatorHost(host), await model.prepareProxyCapture() else { return }
+                }
+                let timestamp = Date().timeIntervalSince1970
+                let device = try await SimulatorBrowser.open(url)
+                guard let host = url?.host, capturesTarget else {
+                    model.status = needsRoute && url == nil
+                        ? "\(device) 열림 · Hosts 테스트 페이지를 열려면 시뮬레이터 프록시를 켜세요."
+                        : "\(device) 시뮬레이터 열림"
+                    return
+                }
+                model.status = "\(device) Safari · \(host) 요청 기다리는 중"
+                if let flow = await model.waitForSimulatorFlow(host: host, since: timestamp) {
+                    model.selectDomain(host.lowercased())
+                    model.selection = flow.id
+                    if flow.method == "TLS" {
+                        model.status = "TLS 연결 감지 · \(host) · 시뮬레이터의 캡처 CA 신뢰를 확인하세요."
+                    } else if flow.status == 0 {
+                        model.status = "요청 캡처됨 · \(host) · 서버 연결 오류"
+                    } else {
+                        model.status = "요청 캡처됨 · \(host) · HTTP \(flow.status)"
+                    }
+                } else {
+                    model.status = "캡처 미확인 · \(host) · Safari에서 새로고침하고 프록시 예외 설정을 확인하세요."
+                }
+            } catch {
+                model.alert = error.localizedDescription
+            }
+        }
+    }
+
     @ViewBuilder private var inspector: some View {
         if let flow = model.selectedFlow {
             VStack(alignment: .leading, spacing: 12) {
@@ -474,10 +593,8 @@ struct MainView: View {
                         let unavailable = isRequest ? flow.requestBodyUnavailable : flow.responseBodyUnavailable
                         let body = isRequest ? flow.requestBody : flow.responseBody
                         if !body.isEmpty {
-                            Text(CapturedFlow.displayBody(body, pretty: prettyBody))
-                                .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                            BodyCodeView(bodyText: body, pretty: prettyBody)
+                                .id(detailTab + flow.id)
                         } else {
                             Text(bodyPlaceholder(flow, isRequest: isRequest, unavailable: unavailable))
                                 .font(.caption).foregroundStyle(.secondary)

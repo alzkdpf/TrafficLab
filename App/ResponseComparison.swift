@@ -55,7 +55,13 @@ struct ResponseComparisonView: View {
                     Text(flow.responseHeaders.filter { $0.count == 2 }.map { "\($0[0]): \($0[1])" }.joined(separator: "\n"))
                     Divider()
                     Text("본문").font(.headline)
-                    Text(flow.responseBodyUnavailable ? "수집되지 않은 본문" : CapturedFlow.displayBody(flow.responseBody, pretty: pretty))
+                    if flow.responseBodyUnavailable {
+                        Text("수집되지 않은 본문")
+                    } else if flow.responseBody.isEmpty {
+                        Text("응답 본문이 비어 있습니다.")
+                    } else {
+                        BodyCodeView(bodyText: flow.responseBody, pretty: pretty)
+                    }
                 }.textSelection(.enabled)
                     .font(.system(.caption, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading)
