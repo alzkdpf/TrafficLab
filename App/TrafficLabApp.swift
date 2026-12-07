@@ -593,7 +593,7 @@ struct MainView: View {
                         let unavailable = isRequest ? flow.requestBodyUnavailable : flow.responseBodyUnavailable
                         let body = isRequest ? flow.requestBody : flow.responseBody
                         if !body.isEmpty {
-                            BodyCodeView(bodyText: body, pretty: prettyBody)
+                            BodyCodeView(bodyText: body, headers: headers, pretty: prettyBody)
                                 .id(detailTab + flow.id)
                         } else {
                             Text(bodyPlaceholder(flow, isRequest: isRequest, unavailable: unavailable))

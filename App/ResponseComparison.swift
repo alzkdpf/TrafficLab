@@ -60,7 +60,7 @@ struct ResponseComparisonView: View {
                     } else if flow.responseBody.isEmpty {
                         Text("응답 본문이 비어 있습니다.")
                     } else {
-                        BodyCodeView(bodyText: flow.responseBody, pretty: pretty)
+                        BodyCodeView(bodyText: flow.responseBody, headers: flow.responseHeaders, pretty: pretty)
                     }
                 }.textSelection(.enabled)
                     .font(.system(.caption, design: .monospaced))

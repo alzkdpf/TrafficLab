@@ -4,36 +4,81 @@ import SwiftUI
 
 struct BodyCodeView: View {
     let bodyText: String
+    let headers: [[String]]
     let pretty: Bool
     @State private var copied = false
+    @State private var previewError = false
+
+    private var mediaType: String? {
+        headers.first { $0.count == 2 && $0[0].lowercased() == "content-type" }?[1]
+            .split(separator: ";").first?.trimmingCharacters(in: .whitespaces).lowercased()
+    }
 
     var body: some View {
+        let isHTML = mediaType == "text/html" || mediaType == "application/xhtml+xml"
+        let json = pretty && !isHTML && mediaType != "text/plain" ? JSONCodeNode.parse(bodyText) : nil
+        let displayed = pretty && isHTML ? HTMLBodyFormatter.format(bodyText) : bodyText
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Spacer()
+                if isHTML {
+                    Button(action: openHTMLPreview) {
+                        Label("브라우저에서 열기", systemImage: "arrow.up.right.square")
+                    }
+                    .help("기본 브라우저에서 로컬 HTML 미리보기를 엽니다. 스크립트와 외부 리소스는 차단됩니다.")
+                }
                 Button {
                     let clipboard = NSPasteboard.general
                     clipboard.clearContents()
-                    copied = clipboard.setString(CapturedFlow.displayBody(bodyText, pretty: pretty), forType: .string)
+                    copied = clipboard.setString(json == nil ? displayed : CapturedFlow.displayBody(bodyText, pretty: true), forType: .string)
                 } label: {
                     Label(copied ? "복사됨" : "본문 복사", systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
                 .help(pretty ? "전체 본문을 현재 형식으로 복사합니다." : "수집한 원문을 복사합니다.")
             }
-            if pretty, let root = JSONCodeNode.parse(bodyText) {
-                JSONCodeView(root: root)
+            if let json {
+                JSONCodeView(root: json)
             } else {
                 ScrollView(.horizontal) {
-                    Text(bodyText)
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(10)
+                    let lines = displayed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                    HStack(alignment: .top, spacing: 10) {
+                        Text(lines.indices.map { String($0 + 1) }.joined(separator: "\n"))
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        // A final blank line needs a glyph to occupy space in SwiftUI Text.
+                        Text(lines.map(String.init).joined(separator: "\n") + (lines.last?.isEmpty == true ? "\u{200B}" : ""))
+                            .textSelection(.enabled)
+                    }
+                    .font(.caption.monospaced())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(10)
                 }
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .onChange(of: pretty) { _, _ in copied = false }
+        .alert("HTML 미리보기를 열 수 없습니다.", isPresented: $previewError) {
+            Button("확인", role: .cancel) {}
+        }
+    }
+
+    private func openHTMLPreview() {
+        do {
+            let workspace = NSWorkspace.shared
+            guard let browser = workspace.urlForApplication(toOpen: URL(string: "https://example.invalid")!) else {
+                previewError = true
+                return
+            }
+            let url = try HTMLBodyPreview.write(bodyText)
+            workspace.open([url], withApplicationAt: browser, configuration: .init()) { _, error in
+                guard error != nil else { return }
+                try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+                Task { @MainActor in previewError = true }
+            }
+        } catch {
+            previewError = true
+        }
     }
 }
 
@@ -46,6 +91,10 @@ private struct JSONCodeNode {
 
     var isContainer: Bool { kind == .object || kind == .array }
     var close: String { kind == .object ? "}" : "]" }
+
+    var lineCount: Int {
+        children.isEmpty ? 1 : 2 + children.reduce(0) { $0 + $1.lineCount }
+    }
 
     static func parse(_ text: String) -> JSONCodeNode? {
         guard let value = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed) else { return nil }
@@ -94,7 +143,7 @@ private struct JSONCodeView: View {
                 }.font(.caption)
             }
             ScrollView(.horizontal) {
-                JSONCodeBranch(node: root, path: [], comma: false,
+                JSONCodeBranch(node: root, path: [], comma: false, line: 1, numberWidth: numberWidth,
                                expandByDefault: expandByDefault, overrides: $overrides)
                     .font(.caption.monospaced())
                     .padding(10)
@@ -102,6 +151,8 @@ private struct JSONCodeView: View {
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
         }
     }
+
+    private var numberWidth: CGFloat { CGFloat(String(root.lineCount).count) * 8 }
 
     private func setAll(expanded: Bool) {
         expandByDefault = expanded
@@ -113,6 +164,8 @@ private struct JSONCodeBranch: View {
     let node: JSONCodeNode
     let path: [Int]
     let comma: Bool
+    let line: Int
+    let numberWidth: CGFloat
     let expandByDefault: Bool
     @Binding var overrides: Set<[Int]>
 
@@ -145,9 +198,27 @@ private struct JSONCodeBranch: View {
         }
     }
 
+    private var childLines: [Int] {
+        var next = line + 1
+        return node.children.map { child in
+            let start = next
+            next += child.lineCount
+            return start
+        }
+    }
+
+    private func lineNumber(_ number: Int) -> some View {
+        Text(String(number))
+            .foregroundStyle(.secondary)
+            .frame(width: numberWidth, alignment: .trailing)
+            .accessibilityHidden(true)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
+                lineNumber(line)
+                Color.clear.frame(width: CGFloat(path.count) * 17, height: 1).accessibilityHidden(true)
                 if node.isContainer && !node.children.isEmpty {
                     Button {
                         if overrides.contains(path) { overrides.remove(path) }
@@ -170,14 +241,19 @@ private struct JSONCodeBranch: View {
                 }
             }
             if node.isContainer && expanded && !node.children.isEmpty {
+                let lines = childLines
                 ForEach(node.children.indices, id: \.self) { index in
                     JSONCodeBranch(node: node.children[index], path: path + [index],
-                                   comma: index < node.children.count - 1, expandByDefault: expandByDefault,
+                                   comma: index < node.children.count - 1, line: lines[index],
+                                   numberWidth: numberWidth, expandByDefault: expandByDefault,
                                    overrides: $overrides)
-                }.padding(.leading, 17)
-                Text(node.close + trailingComma)
-                    .padding(.leading, 17)
-                    .textSelection(.enabled)
+                }
+                HStack(spacing: 4) {
+                    lineNumber(line + node.lineCount - 1)
+                    Text(node.close + trailingComma)
+                        .padding(.leading, CGFloat(path.count) * 17 + 21)
+                        .textSelection(.enabled)
+                }
             }
         }
     }

@@ -292,3 +292,35 @@ struct InspectorTests {
         #expect(CacheEvidence.read([["X-Cache", "MISS"]]).first?.provider == "CDN")
     }
 }
+
+@Test func prettyHTMLIndentsTagsAndPreservesVerbatimContent() {
+    let html = #"<html><head><script>const x = '<!--';</script></head><body><img alt="a>b"><pre>  a"# + "\n  b" + "</pre><p>hello &amp; 안녕</p></body></html>"
+    let expected = """
+    <html>
+      <head>
+        <script>const x = '<!--';</script>
+      </head>
+      <body>
+        <img alt="a>b">
+        <pre>  a
+      b</pre>
+        <p>hello &amp; 안녕</p>
+      </body>
+    </html>
+    """
+    #expect(HTMLBodyFormatter.format(html) == expected)
+}
+
+@Test func prettyHTMLPreservesUnclosedVerbatimContent() {
+    let html = "<body><script>const x = '<p>';\n"
+    #expect(HTMLBodyFormatter.format(html) == "<body>\n  <script>const x = '<p>';\n")
+}
+
+@Test func htmlPreviewKeepsCapturedMarkupInsideSandbox() {
+    let html = #"</iframe><script>alert("a&b")</script>"#
+    let preview = HTMLBodyPreview.document(html)
+    #expect(preview.contains("sandbox referrerpolicy"))
+    #expect(preview.contains("default-src 'none'"))
+    #expect(preview.contains("&lt;/iframe&gt;&lt;script&gt;alert(&quot;a&amp;b&quot;)&lt;/script&gt;"))
+    #expect(!preview.contains("<script>"))
+}
