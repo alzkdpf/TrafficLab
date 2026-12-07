@@ -4,7 +4,7 @@ TrafficLab은 프로젝트 실행, HTTPS 트래픽 검사·변경, hosts 환경 
 
 ## macOS 설치
 
-[TrafficLab DMG 다운로드](https://github.com/alzkdpf/TrafficLab/releases/latest/download/TrafficLab-0.1.4-macOS-arm64.dmg) · [릴리스 및 SHA-256](https://github.com/alzkdpf/TrafficLab/releases/latest)
+[TrafficLab DMG 다운로드](https://github.com/alzkdpf/TrafficLab/releases/latest/download/TrafficLab-0.1.5-macOS-arm64.dmg) · [릴리스 및 SHA-256](https://github.com/alzkdpf/TrafficLab/releases/latest)
 
 Apple Silicon Mac용 빌드입니다. DMG를 열고 **TrafficLab.app**을 **Applications**로 드래그하세요. 캡처 엔진과 Python이 포함되어 있습니다. Chrome 연동에는 Google Chrome, Chrome DevTools MCP에는 Node.js와 npx가 필요합니다.
 

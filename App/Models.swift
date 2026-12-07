@@ -453,7 +453,7 @@ final class AppModel: ObservableObject {
         let offset = min(matched.count, max(0, args["offset"] as? Int ?? 0))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.4", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.5", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]

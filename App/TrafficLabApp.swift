@@ -85,7 +85,7 @@ struct MainView: View {
                     }
                 }.padding(20)
                 Divider()
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
                     Picker("캡처 방식", selection: $model.localCapture) {
                         Text("HTTP 프록시").tag(false)
                         Text("Mac 앱 직접 캡처").tag(true)
@@ -97,10 +97,8 @@ struct MainView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if !model.usesLocalCapture {
-                    Text("프록시 127.0.0.1:\(String(model.port))")
-                        .font(.caption.monospaced()).textSelection(.enabled)
-                    }
-                    if !model.usesLocalCapture {
+                        Text("프록시 127.0.0.1:\(String(model.port))")
+                            .font(.caption.monospaced()).textSelection(.enabled)
                         Button {
                             if let url = model.activeHostsProfile?.testURL {
                                 Task {
@@ -110,19 +108,22 @@ struct MainView: View {
                                 model.openCaptureBrowser()
                             }
                         } label: {
-                            Label("캡처용 Chrome 열기", systemImage: "globe")
+                            sidebarActionLabel("캡처용 Chrome 열기", icon: "globe")
                         }.disabled(!model.replayAvailable && model.activeHostsProfile?.testURL == nil)
                         Text("일반 브라우저 창은 시스템 프록시를 설정해야 수집됩니다.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Toggle("시뮬레이터 프록시", isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { model.simulatorProxy != nil },
                         set: { enabled in
                             if enabled { enableSimulatorProxy() }
                             else { model.disableSimulatorProxy() }
                         }
-                    ))
+                    )) {
+                        sidebarActionLabel("시뮬레이터 프록시", icon: "antenna.radiowaves.left.and.right")
+                    }
                     .toggleStyle(.switch)
+                    .padding(.leading, 12)
                     .disabled(enablingSimulatorProxy || openingSimulator ||
                               (model.simulatorProxy == nil && simulatorDomains.isEmpty))
                     if enablingSimulatorProxy {
@@ -135,7 +136,7 @@ struct MainView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Button { openSimulator() } label: {
-                        Label(openingSimulator ? "시뮬레이터 여는 중…" : "iOS Simulator 열기", systemImage: "iphone")
+                        sidebarActionLabel(openingSimulator ? "시뮬레이터 여는 중…" : "iOS Simulator 열기", icon: "iphone")
                     }
                     .disabled(enablingSimulatorProxy || openingSimulator)
                     Text("HTTPS 본문을 검사하려면 클라이언트에서 캡처 CA를 신뢰해야 합니다.")
@@ -147,16 +148,21 @@ struct MainView: View {
                             model.alert = "캡처를 시작한 뒤 공개 CA 파일이 생성되었는지 확인하세요."
                         }
                     } label: {
-                        Label(installingCertificate ? "CA 신뢰 설정 중…" : "캡처 CA 신뢰 설정…",
-                              systemImage: "checkmark.shield")
+                        sidebarActionLabel(installingCertificate ? "CA 신뢰 설정 중…" : "캡처 CA 신뢰 설정…",
+                                           icon: "checkmark.shield")
                     }.disabled(model.activeCA == nil || installingCertificate)
-                    Button("CA 파일 위치 열기") {
+                    Button {
                         if let url = model.activeCA { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                    } label: {
+                        sidebarActionLabel("CA 파일 위치 열기", icon: "folder")
                     }.disabled(model.activeCA == nil)
                     Divider()
-                    Button { showHosts = true } label: { Label("Hosts 프로필", systemImage: "doc.text") }
-                    SettingsLink { Label("엔진 설정", systemImage: "gearshape") }
-                }.padding(16)
+                    Button { showHosts = true } label: { sidebarActionLabel("Hosts 프로필", icon: "doc.text") }
+                    SettingsLink { sidebarActionLabel("엔진 설정", icon: "gearshape") }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .padding(16)
                 List {
                     Section("캡처된 도메인") {
                         domainButton("전체 호출", host: "", count: model.scopedFlows.count, icon: "tray.full")
@@ -406,15 +412,44 @@ struct MainView: View {
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func sidebarActionLabel(_ title: String, icon: String) -> some View {
+        Label {
+            Text(title)
+                .lineLimit(1)
+        } icon: {
+            Image(systemName: icon)
+                .frame(width: 16)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func panelEmptyState(
+        _ title: LocalizedStringKey,
+        icon: String,
+        description: String,
+        @ViewBuilder actions: () -> some View
+    ) -> some View {
+        ContentUnavailableView {
+            Label(title, systemImage: icon)
+        } description: {
+            Text(description)
+                .frame(maxWidth: 320)
+                .multilineTextAlignment(.center)
+        } actions: {
+            actions()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     @ViewBuilder private var flowList: some View {
         if model.scopedFlows.isEmpty {
-            ContentUnavailableView {
-                Label("현재 검사 도메인에 수집된 호출이 없습니다", systemImage: "network")
-            } description: {
-                Text(model.usesLocalCapture
-                     ? "캡처를 시작하고 대상 Mac 앱에서 새 연결을 발생시키세요."
-                     : "캡처를 시작한 뒤 클라이언트의 HTTP·HTTPS 프록시를 127.0.0.1:" + String(model.port) + "로 지정하세요.")
-            }
+            panelEmptyState(
+                "수집된 호출이 없습니다",
+                icon: "network",
+                description: model.usesLocalCapture
+                    ? "캡처를 시작하고 대상 Mac 앱에서 새 연결을 발생시키세요."
+                    : "캡처를 시작한 뒤 클라이언트의 HTTP·HTTPS 프록시를 127.0.0.1:\(model.port)로 지정하세요."
+            ) {}
         } else {
             let visibleRows = model.filtered
             Table(columnSort.isEmpty ? visibleRows : visibleRows.sorted(using: columnSort),
@@ -472,9 +507,11 @@ struct MainView: View {
                 }.width(min: 45, ideal: 55).customizationID("actions")
             }.overlay {
                 if model.filtered.isEmpty {
-                    ContentUnavailableView {
-                        Label("필터와 일치하는 호출이 없습니다", systemImage: "line.3.horizontal.decrease.circle")
-                    } actions: {
+                    panelEmptyState(
+                        "필터와 일치하는 호출이 없습니다",
+                        icon: "line.3.horizontal.decrease.circle",
+                        description: "검색어나 필터를 변경해 보세요."
+                    ) {
                         Button("필터 초기화", action: resetFilters)
                     }
                 }
@@ -621,7 +658,11 @@ struct MainView: View {
                 }.id(flow.id)
             }.padding(16)
         } else {
-            ContentUnavailableView("호출 상세", systemImage: "sidebar.right", description: Text("목록에서 호출을 선택하면 요청·응답 헤더와 본문을 확인할 수 있습니다."))
+            panelEmptyState(
+                "호출 상세",
+                icon: "sidebar.right",
+                description: "목록에서 호출을 선택하면 요청·응답 헤더와 본문을 확인할 수 있습니다."
+            ) {}
         }
     }
     private func bodyPlaceholder(_ flow: CapturedFlow, isRequest: Bool, unavailable: Bool) -> String {
