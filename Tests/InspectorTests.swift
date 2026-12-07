@@ -26,6 +26,24 @@ struct InspectorTests {
         return model
     }
 
+    @Test func testSystemHostsSwapsOnlyManagedProfileMappings() throws {
+        let baseline = "# existing hosts\n127.0.0.1 localhost\n::1 localhost\n192.0.2.1 pinned.example.test\n"
+        let first = try SystemHosts.replacingManagedBlock(
+            in: baseline, with: "127.0.0.1 localhost\n::1 localhost\n127.0.0.1:3000 app.example.test")
+        #expect(first.hasPrefix(baseline))
+        #expect(first.contains("127.0.0.1\tapp.example.test"))
+        #expect(!first.contains(":3000"))
+        let second = try SystemHosts.replacingManagedBlock(
+            in: first, with: "192.0.2.2 staging.example.test")
+        #expect(second.hasPrefix(baseline))
+        #expect(second.contains("192.0.2.2\tstaging.example.test"))
+        #expect(!second.contains("app.example.test"))
+        #expect(try SystemHosts.replacingManagedBlock(in: second, with: nil) == baseline)
+        #expect(throws: (any Error).self) {
+            try SystemHosts.replacingManagedBlock(in: baseline, with: "127.0.0.1 pinned.example.test")
+        }
+    }
+
     @Test func testHostsProfileUsesLocalRoutesAndKeepsItsBrowserURL() {
         let profile = HostsProfile(name: "Development", contents: """
             127.0.0.1:3000 APP.example.test api.example.test # comment

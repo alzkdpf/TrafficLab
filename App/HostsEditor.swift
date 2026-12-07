@@ -7,12 +7,14 @@ struct HostsEditor: View {
     @State private var selected: UUID?
     @State private var feedback = ""
     @State private var loaded = false
+    @State private var applying = false
+    @State private var hasSystemProfile = false
     private var store: URL { model.hostsProfilesURL }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Hosts 프로필").font(.title2)
-            Text("127.0.0.1:3000 app.example.test 형식으로 입력하세요. 브라우저는 https://app.example.test를 엽니다.")
+            Text("저장 및 적용은 macOS의 /etc/hosts를 갱신합니다. 127.0.0.1:3000 app.example.test의 포트는 TrafficLab 프록시에만 적용됩니다.")
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 Button("시스템 hosts에서 추가") { addFromSystem() }
@@ -49,18 +51,20 @@ struct HostsEditor: View {
                 Text(feedback).font(.caption)
                 Spacer()
                 Button("닫기") { dismiss() }
-                if model.activeHostsProfile != nil {
-                    Button("라우팅 끄기") { model.applyHostsProfile(nil); feedback = "라우팅을 껐습니다." }
+                if hasSystemProfile || model.activeHostsProfile != nil {
+                    Button("적용 해제") { removeSystemProfile() }.disabled(applying)
                 }
-                Button("저장 및 적용") { save() }.keyboardShortcut("s").disabled(!loaded)
+                Button(applying ? "적용 중…" : "저장 및 적용") { save() }
+                    .keyboardShortcut("s").disabled(!loaded || applying || selected == nil)
             }
-        }.padding(20).frame(width: 760, height: 520)
+        }.padding(20).frame(width: 760, height: 520).disabled(applying).interactiveDismissDisabled(applying)
             .onAppear {
                 do {
                     if FileManager.default.fileExists(atPath: store.path) {
                         profiles = try JSONDecoder().decode([HostsProfile].self, from: Data(contentsOf: store))
                     }
                     selected = model.activeHostsProfile?.id ?? profiles.first?.id
+                    hasSystemProfile = SystemHosts.hasManagedBlock()
                     loaded = true
                 } catch { feedback = "프로필 읽기 실패 · \(error.localizedDescription)" }
             }
@@ -68,7 +72,7 @@ struct HostsEditor: View {
 
     private func addFromSystem() {
         do {
-            let contents = try String(contentsOfFile: "/etc/hosts", encoding: .utf8)
+            let contents = try SystemHosts.unmanagedContents(String(contentsOf: SystemHosts.file, encoding: .utf8))
             let profile = HostsProfile(name: "시스템 hosts 복사본", contents: contents)
             profiles.append(profile)
             selected = profile.id
@@ -80,15 +84,39 @@ struct HostsEditor: View {
             feedback = "모든 프로필에 이름을 입력하세요."
             return
         }
-        do {
-            try JSONEncoder().encode(profiles).write(to: store, options: .atomic)
-            if let profile = profiles.first(where: { $0.id == selected }), !profile.routes.isEmpty {
+        guard let profile = profiles.first(where: { $0.id == selected }) else { return }
+        applying = true
+        Task {
+            defer { applying = false }
+            do {
+                let data = try JSONEncoder().encode(profiles)
+                try await SystemHosts.apply(profile: profile.contents)
+                hasSystemProfile = SystemHosts.hasManagedBlock()
                 model.applyHostsProfile(profile)
-                feedback = "\(profile.name) 적용 완료"
-            } else {
-                if selected == model.activeHostsProfile?.id { model.applyHostsProfile(nil) }
-                feedback = "저장했습니다. 라우팅에 사용할 루프백 주소와 도메인을 입력하세요."
+                do {
+                    try data.write(to: store, options: .atomic)
+                    feedback = "\(profile.name) · /etc/hosts 적용 완료"
+                } catch {
+                    feedback = "/etc/hosts는 적용됐지만 프로필을 저장하지 못했습니다. \(error.localizedDescription)"
+                }
+            } catch {
+                feedback = error.localizedDescription
             }
-        } catch { feedback = "저장 실패 · \(error.localizedDescription)" }
+        }
+    }
+
+    private func removeSystemProfile() {
+        applying = true
+        Task {
+            defer { applying = false }
+            do {
+                try await SystemHosts.apply(profile: nil)
+                hasSystemProfile = SystemHosts.hasManagedBlock()
+                model.applyHostsProfile(nil)
+                feedback = "시스템 hosts 적용을 해제했습니다."
+            } catch {
+                feedback = error.localizedDescription
+            }
+        }
     }
 }

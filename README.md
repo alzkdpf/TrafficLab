@@ -4,7 +4,7 @@ TrafficLab은 프로젝트 실행, HTTPS 트래픽 검사·변경, hosts 환경 
 
 ## macOS 설치
 
-[TrafficLab DMG 다운로드](https://github.com/alzkdpf/TrafficLab/releases/latest/download/TrafficLab-0.1.1-macOS-arm64.dmg) · [릴리스 및 SHA-256](https://github.com/alzkdpf/TrafficLab/releases/latest)
+[TrafficLab DMG 다운로드](https://github.com/alzkdpf/TrafficLab/releases/latest/download/TrafficLab-0.1.2-macOS-arm64.dmg) · [릴리스 및 SHA-256](https://github.com/alzkdpf/TrafficLab/releases/latest)
 
 Apple Silicon Mac용 빌드입니다. DMG를 열고 **TrafficLab.app**을 **Applications**로 드래그하세요. 캡처 엔진과 Python이 포함되어 있습니다. Chrome 연동에는 Google Chrome, Chrome DevTools MCP에는 Node.js와 npx가 필요합니다.
 
@@ -30,7 +30,7 @@ Apple Silicon Mac용 빌드입니다. DMG를 열고 **TrafficLab.app**을 **Appl
 2. HTTP 프록시 모드에서 **캡처용 Chrome 열기** 또는 **iOS Simulator 열기**를 누릅니다. 두 버튼 모두 `https://app.example.test`를 열고, TrafficLab이 요청을 Mac의 HTTP 서버로 전달합니다.
 3. HTTPS 검사를 위해 캡처용 Chrome과 테스트 대상 Simulator에서 TrafficLab의 **공개 CA**를 신뢰합니다. Simulator에는 Xcode와 iOS 런타임이 필요합니다. **시뮬레이터 프록시 켜기**는 활성 macOS 연결을 찾아 테스트 도메인에만 자동 프록시를 적용합니다. **끄기** 또는 캡처 중지 시 프록시를 비활성화하며, 이미 사용 중인 프록시 설정은 덮어쓰지 않습니다.
 
-라우팅은 Mac의 루프백 주소(`127.0.0.1` 또는 `::1`)에 열린 HTTP 서버로 제한됩니다. 포트를 생략하면 80번을 사용합니다. 명시한 테스트 도메인은 활성 검사 범위에 추가되며, 목록에는 브라우저가 요청한 원래 URL이 표시됩니다. macOS의 `/etc/hosts` 파일은 그대로 유지됩니다.
+라우팅은 Mac의 루프백 주소(`127.0.0.1` 또는 `::1`)에 열린 HTTP 서버로 제한됩니다. 포트를 생략하면 80번을 사용합니다. 명시한 테스트 도메인은 활성 검사 범위에 추가되며, 목록에는 브라우저가 요청한 원래 URL이 표시됩니다. **저장 및 적용**은 관리자 인증을 거쳐 macOS의 `/etc/hosts`에 TrafficLab 전용 구역을 교체합니다. 기존 항목은 보존되며 **적용 해제**는 이 구역만 제거합니다. 시스템 hosts에는 주소와 이름만 기록하고 포트는 TrafficLab 프록시에서 사용합니다.
 
 ## 읽는 순서
 
