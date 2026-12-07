@@ -643,6 +643,9 @@ struct EngineSettings: View {
     @State private var connecting = false
     @State private var connectionMessage: String?
 
+    @State private var upstreamCAError: String?
+    @State private var assistantPrompt = AssistantClient.defaultPrompt
+
     var body: some View {
         Form {
             Section("실행 엔진") {
@@ -658,28 +661,71 @@ struct EngineSettings: View {
                 Text("mitmproxy 12.3.0으로 검증했습니다. 사용자 명령을 실행할 때 Python 3가 필요합니다. 시스템 프록시와 hosts는 이 버전에서 자동 변경하지 않습니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }.disabled(model.capturing)
+            Section("업스트림 TLS") {
+                LabeledContent("추가 CA 파일") {
+                    Text(model.upstreamCAPath ?? "기본 공개 CA 사용")
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                }
+                HStack {
+                    Button("PEM 파일 선택…") { chooseUpstreamCA() }
+                    if model.upstreamCAPath != nil {
+                        Button("제거") {
+                            model.upstreamCAPath = nil
+                            upstreamCAError = nil
+                        }
+                    }
+                }.disabled(model.capturing)
+                if let upstreamCAError {
+                    Text(upstreamCAError).foregroundStyle(.red)
+                }
+                Text("mkcert 루트 CA 같은 PEM 인증서를 기본 공개 CA 목록에 추가합니다. 다음 캡처 시작부터 적용됩니다.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("MCP 연결") {
                 Toggle("로컬 MCP 연결 허용", isOn: $model.mcpEnabled)
                 Text(model.mcpStatus).font(.callout)
                 Text("호출 검색·상세·출력과 화면 필터 변경을 제공합니다. Shell 실행·관리자 작업은 제공하지 않습니다.")
                     .font(.caption).foregroundStyle(.secondary)
+                TextField("연결 프롬프트", text: $assistantPrompt, axis: .vertical)
+                    .lineLimit(2...4)
+                    .disabled(connecting)
                 HStack {
                     assistantMenu(.claude, icon: "sparkle")
                     assistantMenu(.codex, icon: "chevron.left.forwardslash.chevron.right")
                 }
-                .disabled(connecting || !model.mcpEnabled)
+                .disabled(connecting || !model.mcpEnabled || assistantPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if let connectionMessage { Text(connectionMessage).font(.callout) }
-                Text("Chrome 도구를 쓰려면 먼저 캡처용 Chrome을 여세요.")
+                Text("두 MCP 서버의 응답을 확인한 뒤 Desktop에는 프롬프트 초안을, CLI에는 시작 프롬프트를 전달합니다.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.formStyle(.grouped).padding(12)
     }
 
+    private func chooseUpstreamCA() {
+        let panel = NSOpenPanel()
+        panel.title = "업스트림 CA 파일 선택"
+        panel.prompt = "CA 추가"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try UpstreamCA.validate(url)
+                model.upstreamCAPath = url.path
+                upstreamCAError = nil
+            } catch {
+                upstreamCAError = error.localizedDescription
+            }
+        }
+    }
+
     private func assistantMenu(_ client: AssistantClient, icon: String) -> some View {
         Menu {
-            Button("Desktop 연결") { connect(AssistantConnectionIntent(client: client, destination: .desktop)) }
+            Button("Desktop 연결") { connect(AssistantConnectionIntent(client: client, destination: .desktop, prompt: assistantPrompt)) }
             Button(client == .claude ? "Claude Code 연결" : "Codex CLI 연결") {
-                connect(AssistantConnectionIntent(client: client, destination: .cli))
+                connect(AssistantConnectionIntent(client: client, destination: .cli, prompt: assistantPrompt))
             }
         } label: {
             Label(client.rawValue, systemImage: icon)

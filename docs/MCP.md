@@ -4,10 +4,10 @@ TrafficLab은 로컬 MCP stdio 서버를 제공합니다. AI 클라이언트가 
 
 ## 앱에서 연결
 
-1. TrafficLab에서 캡처를 시작하고 **캡처용 Chrome 열기**를 누릅니다.
-2. **엔진 설정 → MCP 연결**에서 **Claude** 또는 **Codex**를 선택합니다.
-3. Desktop 연결은 MCP를 등록한 뒤 대상 앱을 엽니다. 이미 실행 중인 앱은 설정을 다시 읽도록 완전히 종료한 뒤 엽니다. CLI 연결은 Terminal에서 설정이 적용된 세션을 엽니다.
-4. 클라이언트에서 TrafficLab의 `app_status`와 Chrome DevTools의 `list_pages`를 호출해 연결을 확인합니다.
+1. **엔진 설정 → MCP 연결**에서 연결 프롬프트를 확인하고 **Claude** 또는 **Codex**와 실행 환경을 선택합니다.
+2. 캡처용 Chrome이 준비돼 있지 않으면 TrafficLab이 전용 Chrome을 엽니다. 앱은 TrafficLab의 `app_status`와 Chrome DevTools의 `list_pages` 응답을 확인합니다.
+3. Desktop 연결은 앱의 새 채팅에 프롬프트 초안을 엽니다. 이미 실행 중인 Desktop에서 새 MCP 도구가 안 보이면 앱을 완전히 종료하고 연결 메뉴를 다시 실행합니다.
+4. CLI 연결은 Terminal 세션에 시작 프롬프트를 전달합니다.
 
 | 클라이언트 | 등록 방식 |
 |---|---|

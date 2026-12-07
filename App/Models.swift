@@ -301,6 +301,9 @@ final class AppModel: ObservableObject {
     @Published var enginePath: String {
         didSet { UserDefaults.standard.set(enginePath, forKey: "enginePath") }
     }
+    @Published var upstreamCAPath: String? {
+        didSet { UserDefaults.standard.set(upstreamCAPath, forKey: "upstreamCAPath") }
+    }
     @Published var pythonPath: String {
         didSet { UserDefaults.standard.set(pythonPath, forKey: "pythonPath") }
     }
@@ -333,6 +336,7 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.string(forKey: "pythonPath"),
             resources?.appendingPathComponent("python/bin/python3.14").path
         ]
+        upstreamCAPath = UserDefaults.standard.string(forKey: "upstreamCAPath")
         pythonPath = pythonCandidates.compactMap { $0 }.first {
             FileManager.default.isExecutableFile(atPath: $0)
         } ?? "/usr/bin/python3"
@@ -445,7 +449,7 @@ final class AppModel: ObservableObject {
         let offset = min(matched.count, max(0, args["offset"] as? Int ?? 0))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.2", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.3", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]
@@ -508,6 +512,8 @@ final class AppModel: ObservableObject {
             if text == "TLREADY" {
                 engineReady = true
                 status = usesLocalCapture ? "수집 중 · Mac 발신 트래픽" : "수집 중 · 127.0.0.1:\(port)"
+            } else if text.hasPrefix("TLUPSTREAMCAERROR ") {
+                alert = "업스트림 CA를 적용하지 못했습니다. " + String(text.dropFirst("TLUPSTREAMCAERROR ".count))
             } else if text.hasPrefix("TLPENDING "),
                       let item = try? JSONDecoder().decode(PendingRequest.self, from: Data(text.dropFirst(10).utf8)) {
                 pendingRequests.append(item)
@@ -571,8 +577,18 @@ final class AppModel: ObservableObject {
                     arguments += ["--allow-hosts", pattern]
                 }
             }
+            let upstreamBundle = conf.appendingPathComponent("trafficlab-upstream-ca.pem")
+            if let upstreamCAPath {
+                try UpstreamCA.validate(URL(fileURLWithPath: upstreamCAPath))
+                if FileManager.default.fileExists(atPath: upstreamBundle.path) {
+                    try FileManager.default.removeItem(at: upstreamBundle)
+                }
+                arguments += ["--set", "ssl_verify_upstream_trusted_ca=\(upstreamBundle.path)", "--set", "ssl_insecure=false"]
+            }
             proc.arguments = arguments
             var env = ProcessInfo.processInfo.environment
+            env.removeValue(forKey: "TRAFFICLAB_UPSTREAM_CA")
+            if let upstreamCAPath { env["TRAFFICLAB_UPSTREAM_CA"] = upstreamCAPath }
             env["TRAFFICLAB_CAPTURE_DOMAINS"] = domains.joined(separator: ",")
             env["TRAFFICLAB_HOST_ROUTES"] = String(decoding: try JSONEncoder().encode(routes), as: UTF8.self)
             env["PYTHONUNBUFFERED"] = "1"

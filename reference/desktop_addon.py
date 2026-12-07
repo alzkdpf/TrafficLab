@@ -3,11 +3,14 @@ import asyncio
 import json
 import os
 import re
+import ssl
+import tempfile
 import time
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
-from mitmproxy import http
+import certifi
+from mitmproxy import ctx, http
 
 SENSITIVE = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
 BODY_LIMIT = 65536
@@ -25,7 +28,34 @@ HOST_ROUTES = json.loads(os.environ.get("TRAFFICLAB_HOST_ROUTES", "{}"))
 LOCAL_RULE = json.loads(os.environ.get("TRAFFICLAB_LOCAL_RULE", "null"))
 
 
+def build_upstream_ca(source, destination):
+    with open(source, "rb") as handle:
+        custom = handle.read(1_048_577)
+    if len(custom) > 1_048_576 or b"PRIVATE KEY" in custom:
+        raise ValueError("Expected a public CA PEM file of at most 1 MiB.")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=custom.decode("ascii"))
+    if context.cert_store_stats()["x509_ca"] == 0:
+        raise ValueError("The selected PEM file does not contain a CA certificate.")
+    defaults = Path(certifi.where()).read_bytes()
+    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as output:
+        temp_path = Path(output.name)
+    try:
+        temp_path.write_bytes(defaults.rstrip() + b"\n" + custom.strip() + b"\n")
+        temp_path.replace(destination)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
 def running():
+    source = os.environ.get("TRAFFICLAB_UPSTREAM_CA")
+    if source:
+        try:
+            build_upstream_ca(source, Path(ctx.options.ssl_verify_upstream_trusted_ca))
+        except (OSError, ValueError, TypeError) as error:
+            print(f"TLUPSTREAMCAERROR {error}", flush=True)
+            ctx.master.shutdown()
+            return
     print("TLREADY", flush=True)
 
 

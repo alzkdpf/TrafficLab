@@ -26,6 +26,25 @@ struct InspectorTests {
         return model
     }
 
+    @Test func testAssistantDraftLinksPreservePromptAndProjectPath() throws {
+        let prompt = "TrafficLab 연결 확인: https://example.test/?a=1&b=2 + 한글"
+        let project = "/tmp/Traffic Lab"
+        let claudeURL = try #require(AssistantClient.claude.desktopURL(prompt: prompt, projectPath: project))
+        let claude = try #require(URLComponents(url: claudeURL, resolvingAgainstBaseURL: false))
+        #expect(claude.scheme == "claude")
+        #expect(claude.host == "claude.ai")
+        #expect(claude.path == "/new")
+        #expect(claude.queryItems == [URLQueryItem(name: "q", value: prompt)])
+        let codexURL = try #require(AssistantClient.codex.desktopURL(prompt: prompt, projectPath: project))
+        let codex = try #require(URLComponents(url: codexURL, resolvingAgainstBaseURL: false))
+        #expect(codex.scheme == "codex")
+        #expect(codex.host == "threads")
+        #expect(codex.path == "/new")
+        #expect(codex.queryItems == [URLQueryItem(name: "prompt", value: prompt),
+                                    URLQueryItem(name: "path", value: project)])
+        #expect(!codexURL.absoluteString.contains("+"))
+    }
+
     @Test func testSystemHostsSwapsOnlyManagedProfileMappings() throws {
         let baseline = "# existing hosts\n127.0.0.1 localhost\n::1 localhost\n192.0.2.1 pinned.example.test\n"
         let first = try SystemHosts.replacingManagedBlock(
