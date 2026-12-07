@@ -11,3 +11,9 @@ Use TrafficLab with traffic you own or have permission to inspect.
 The repository contains source code and test fixtures. Captures, the development runtime, generated app bundles and certificates are excluded. The bundled Public Suffix List retains its upstream license.
 
 The development lock pins Brotli 1.2.1 and Tornado 6.6.2. The latter intentionally exceeds mitmproxy 12.3.0's declared Tornado upper bound to use a patched version. The supported integration is the `mitmdump` sidecar. The Python and TLS integration suites were run against that exact lock. Recheck the upstream constraint when updating mitmproxy.
+
+## Release checks
+
+Before a GitHub upload, run `python3 scripts/verify-release.py <DMG> <version>` against the exact artifact. Review the Git diff and run secret detection on the changed files. Audit the pinned Python lockfile with `pip-audit` and the pinned Chrome DevTools MCP package with `npm audit --omit=dev` in a temporary npm project. Verify the mounted app from a separate path and confirm the published asset's digest matches the audited file.
+
+The DMG build removes the publicly disclosed eMudhra signing material from mitmproxy 12.3.0 and disables that optional signing mode. TrafficLab continues to use a locally generated capture CA. The release file scanner rejects embedded PEM private keys.

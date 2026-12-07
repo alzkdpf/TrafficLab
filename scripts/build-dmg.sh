@@ -35,6 +35,7 @@ tar -xzf "$work/python.tar.gz" -C "$resources"
 python="$resources/python/bin/python3.14"
 site="$resources/python/lib/python3.14/site-packages"
 uv pip sync --python "$python" --target "$site" "$project_root/reference/requirements-validation.lock"
+"$python" "$project_root/scripts/harden-bundled-mitmproxy.py" "$site"
 # pip-generated launchers have staging-time shebangs. Use the relative launcher below.
 rm -rf "$site/bin" "$site/tornado/test"
 find "$resources" -type d -name __pycache__ -prune -exec rm -rf {} +
