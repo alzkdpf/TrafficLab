@@ -326,7 +326,7 @@ struct MainView: View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("URL, 호스트 또는 상태 검색", text: $model.query)
+                TextField("URL, 호스트, 상태 또는 응답 본문 검색", text: $model.query)
                     .textFieldStyle(.plain).focused($searchFocused).accessibilityLabel("호출 검색")
                 if !model.query.isEmpty {
                     Button { model.query = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill") }

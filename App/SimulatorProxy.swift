@@ -51,7 +51,7 @@ final class SimulatorProxy {
             return previous
         }
         do {
-            try Self.command("-setautoproxyurl", settings.service, nextURL)
+            try Self.apply([.url(nextURL)], service: settings.service)
             let applied = try Self.status(settings.service)
             guard applied.enabled, applied.url == nextURL else {
                 throw Self.failure("macOS가 새 시뮬레이터 도메인 필터를 적용하지 않았습니다.")
@@ -59,7 +59,7 @@ final class SimulatorProxy {
         } catch {
             response.withLock { $0 = previous }
             if (try? Self.status(settings.service).url) == nextURL {
-                try? Self.command("-setautoproxyurl", settings.service, settings.url)
+                try? Self.apply([.url(settings.url)], service: settings.service)
             }
             throw error
         }
@@ -107,8 +107,7 @@ final class SimulatorProxy {
             guard try activeService() == service else { throw failure("네트워크 연결이 바뀌었습니다. 다시 시도하세요.") }
             UserDefaults.standard.set(try JSONEncoder().encode(settings), forKey: recoveryKey)
             do {
-                try command("-setautoproxyurl", service, url)
-                try command("-setautoproxystate", service, "on")
+                try apply([.url(url), .enabled(true)], service: service)
                 let configured = try status(service)
                 guard configured.enabled, configured.url == url else {
                     throw failure("macOS가 자동 프록시를 적용하지 않았습니다.")
@@ -154,11 +153,11 @@ final class SimulatorProxy {
         let current = try status(saved.service).url
         func base(_ url: String) -> Substring? { url.split(separator: "?", maxSplits: 1).first }
         if let current, base(current) == base(saved.url) {
-            try command("-setautoproxystate", saved.service, "off")
+            var changes: [ProxyChange] = [.enabled(false)]
             if let previous = saved.previousURL {
-                try command("-setautoproxyurl", saved.service, previous)
-                try command("-setautoproxystate", saved.service, "off")
+                changes += [.url(previous), .enabled(false)]
             }
+            try apply(changes, service: saved.service)
         }
         UserDefaults.standard.removeObject(forKey: recoveryKey)
     }
@@ -189,21 +188,71 @@ final class SimulatorProxy {
         return (url == "(null)" ? nil : url, enabledLine == "Enabled: Yes")
     }
 
-    @discardableResult
+    private enum ProxyChange {
+        case url(String)
+        case enabled(Bool)
+
+        func arguments(service: String) -> [String] {
+            switch self {
+            case .url(let url): return ["-setautoproxyurl", service, url]
+            case .enabled(let enabled): return ["-setautoproxystate", service, enabled ? "on" : "off"]
+            }
+        }
+    }
+
+    private static func apply(_ changes: [ProxyChange], service: String) throws {
+        let operations = changes.map { $0.arguments(service: service) }
+        for (index, args) in operations.enumerated() {
+            let result = try run("/usr/sbin/networksetup", arguments: args)
+            guard !result.succeeded else { continue }
+            let message = result.output.lowercased()
+            let permissionDenied = ["requires admin privileges", "administrator privileges",
+                                    "permission denied", "not authorized", "operation not permitted"]
+                .contains { message.contains($0) }
+            guard permissionDenied else { throw failure(result.output) }
+            let pending = operations[index...].flatMap { $0 }
+            let authorized = try run("/usr/bin/osascript",
+                                     arguments: ["-e", authorizationScript, "--"] + pending)
+            if authorized.output.contains("(-128)") {
+                throw failure("관리자 인증이 취소되었습니다.")
+            }
+            guard authorized.succeeded else { throw failure(authorized.output) }
+            return
+        }
+    }
+
+    // Each value is shell-quoted by AppleScript. Only fixed proxy operations can reach this path.
+    private static let authorizationScript = """
+    on run argv
+      set commands to ""
+      repeat with i from 1 to (count argv) by 3
+        set actionName to item i of argv
+        if actionName is not "-setautoproxyurl" and actionName is not "-setautoproxystate" then error "Unsupported proxy operation"
+        if i > 1 then set commands to commands & " && "
+        set commands to commands & "/usr/sbin/networksetup " & quoted form of actionName & " " & quoted form of (item (i + 1) of argv) & " " & quoted form of (item (i + 2) of argv)
+      end repeat
+      do shell script commands with administrator privileges
+    end run
+    """
+
     private static func command(_ arguments: String...) throws -> String {
+        let result = try run("/usr/sbin/networksetup", arguments: arguments)
+        guard result.succeeded else { throw failure(result.output) }
+        return result.output
+    }
+
+    private static func run(_ executable: String, arguments: [String]) throws -> (succeeded: Bool, output: String) {
         let task = Process()
         let pipe = Pipe()
-        task.executableURL = URL(fileURLWithPath: "/usr/sbin/networksetup")
+        task.executableURL = URL(fileURLWithPath: executable)
         task.arguments = arguments
         task.standardOutput = pipe
         task.standardError = pipe
         try task.run()
         let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         task.waitUntilExit()
-        guard task.terminationStatus == 0, !output.contains("** Error:") else {
-            throw failure("macOS 프록시 설정을 변경하지 못했습니다. \(output.trimmingCharacters(in: .whitespacesAndNewlines))")
-        }
-        return output
+        return (task.terminationStatus == 0 && !output.contains("** Error:"),
+                output.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private static func failure(_ message: String) -> NSError {

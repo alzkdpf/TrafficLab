@@ -23,6 +23,10 @@ struct CapturedFlow: Codable, Identifiable, Hashable {
     let size: Int
     let error: String
     var completionSortValue: Double { completedTimestamp ?? -.infinity }
+    func matchesSearch(_ query: String) -> Bool {
+        query.isEmpty || "\(method) \(url) \(status)".localizedCaseInsensitiveContains(query)
+            || responseBody.localizedCaseInsensitiveContains(query)
+    }
     var host: String { URL(string: url)?.host ?? url }
     var path: String {
         guard let u = URL(string: url) else { return url }
@@ -375,7 +379,7 @@ final class AppModel: ObservableObject {
     var selectedFlow: CapturedFlow? { filtered.first { $0.id == selection } }
     var filtered: [CapturedFlow] {
         scopedFlows.filter { flow in
-            let searchMatches = query.isEmpty || "\(flow.method) \(flow.url) \(flow.status)".localizedCaseInsensitiveContains(query)
+            let searchMatches = flow.matchesSearch(query)
             let methodMatches = selectedMethods.isEmpty || selectedMethods.contains(flow.method)
             return searchMatches && methodMatches && Self.statusMatches(flow.status, filter: statusFilter)
                 && (selectedTypes.isEmpty || selectedTypes.contains(flow.resourceType))
@@ -441,7 +445,7 @@ final class AppModel: ObservableObject {
         guard q.count <= 2000, ["All", "GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"].contains(m),
               Self.validStatusFilter(s) else { return failure("INVALID_ARGUMENT", "Unsupported filter") }
         let matched = flows.filter { f in
-            (q.isEmpty || "\(f.method) \(f.url) \(f.status)".localizedCaseInsensitiveContains(q)) &&
+            f.matchesSearch(q) &&
             (m == "All" || f.method == m) &&
             Self.statusMatches(f.status, filter: s)
         }
@@ -449,7 +453,7 @@ final class AppModel: ObservableObject {
         let offset = min(matched.count, max(0, args["offset"] as? Int ?? 0))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.3", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.4", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]

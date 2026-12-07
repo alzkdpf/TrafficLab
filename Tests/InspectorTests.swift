@@ -26,6 +26,18 @@ struct InspectorTests {
         return model
     }
 
+    @Test @MainActor func testResponseBodySearchCombinesWithStatusFilter() throws {
+        let model = try fixture()
+        model.query = "RETRY"
+        #expect(model.filtered.map(\.id) == ["flow-1"])
+        model.statusFilter = "2xx"
+        #expect(model.filtered.isEmpty)
+        model.statusFilter = "5xx"
+        #expect(model.filtered.map(\.id) == ["flow-1"])
+        model.query = "missing-answer"
+        #expect(model.filtered.isEmpty)
+    }
+
     @Test func testAssistantDraftLinksPreservePromptAndProjectPath() throws {
         let prompt = "TrafficLab 연결 확인: https://example.test/?a=1&b=2 + 한글"
         let project = "/tmp/Traffic Lab"
