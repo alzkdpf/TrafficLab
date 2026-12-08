@@ -218,6 +218,36 @@ struct InspectorTests {
         #expect(model.flows.count == 1)
     }
 
+    @Test @MainActor func protocolMetadataArrivesThroughCaptureStream() throws {
+        let model = isolatedModel()
+        func send(_ prefix: String, _ event: [String: Any]) throws {
+            var bytes = Data(prefix.utf8)
+            bytes.append(try JSONSerialization.data(withJSONObject: event))
+            bytes.append(10)
+            model.receive(bytes)
+        }
+        var operation = sample
+        operation["graphQLOperations"] = ["FixtureStatus"]
+        try send("TLFLOW ", operation)
+        model.query = "fixturestatus"
+        #expect(model.filtered.map(\.id) == ["flow-1"])
+
+        var handshake = sample
+        handshake["id"] = "socket-1"
+        handshake["method"] = "GET"
+        handshake["status"] = 101
+        try send("TLFLOW ", handshake)
+        try send("TLWS ", [
+            "flowID": "socket-1", "sequence": 1, "timestamp": 1700000000.0,
+            "sent": false, "isText": false, "length": 3, "preview": "00 2a ff",
+            "truncated": false
+        ])
+        #expect(model.webSocketFrames.map(\.preview) == ["00 2a ff"])
+        #expect(model.webSocketFrames.first?.flowID == "socket-1")
+        model.clearCaptureHistory()
+        #expect(model.webSocketFrames.isEmpty)
+    }
+
     @Test @MainActor func diskHistoryLoadsDetailsAndPreservesBodySearch() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -338,32 +368,32 @@ struct InspectorTests {
         #expect(CapturedFlow.displayBody("plain text", pretty: true) == "plain text")
     }
     @Test @MainActor func testCaptureDomainParsing() {
-        #expect(AppModel.parseCaptureDomains("WWW.NAVER.COM, localhost, www.naver.com") == ["localhost", "www.naver.com"])
-        #expect(AppModel.parseCaptureDomains("*.naver.com") == ["*.naver.com"]
+        #expect(AppModel.parseCaptureDomains("WWW.ALPHA.TEST, localhost, www.alpha.test") == ["localhost", "www.alpha.test"])
+        #expect(AppModel.parseCaptureDomains("*.alpha.test") == ["*.alpha.test"]
         )
-        #expect(AppModel.parseCaptureDomains("www.*.naver.com") == nil)
-        #expect(AppModel.parseCaptureDomains("https://www.naver.com") == nil)
+        #expect(AppModel.parseCaptureDomains("www.*.alpha.test") == nil)
+        #expect(AppModel.parseCaptureDomains("https://www.alpha.test") == nil)
         #expect(AppModel.parseCaptureDomains("   ") == [])
     }
     @Test @MainActor func testCaptureScopeUpdatesRowsAndSidebarWithoutDiscardingHistory() throws {
         let model = try fixture()
-        let hosts = ["www.naver.com", "www.albamon.com", "albamon.com", "fakealbamon.com"]
+        let hosts = ["www.alpha.test", "www.beta.test", "beta.test", "fakebeta.test"]
         model.flows = try hosts.map { host in
             var entry = sample
             entry["id"] = host
             entry["url"] = "https://\(host)/"
             return try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: entry))
         }
-        model.captureDomains = "*.naver.com"
-        model.selectDomain("www.naver.com")
-        model.selection = "www.naver.com"
+        model.captureDomains = "*.alpha.test"
+        model.selectDomain("www.alpha.test")
+        model.selection = "www.alpha.test"
 
-        model.captureDomains = "albamon.com, *.albamon.com"
+        model.captureDomains = "beta.test, *.beta.test"
 
         #expect(model.selectedDomain.isEmpty)
         #expect(model.selection == nil)
-        #expect(model.filtered.map(\.host) == ["www.albamon.com", "albamon.com"])
-        #expect(model.domainGroups.map(\.domain) == ["albamon.com"])
+        #expect(model.filtered.map(\.host) == ["www.beta.test", "beta.test"])
+        #expect(model.domainGroups.map(\.domain) == ["beta.test"])
         #expect(model.flows.count == hosts.count)
 
         model.captureDomains = ""

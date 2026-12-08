@@ -5,6 +5,7 @@ import SwiftUI
 struct TrafficLabApp: App {
     @StateObject private var model = AppModel()
     @StateObject private var updates = AppUpdates()
+    @Environment(\.openWindow) private var openWindow
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
@@ -28,12 +29,18 @@ struct TrafficLabApp: App {
                 }
                 .disabled(updates.busy)
             }
+            CommandGroup(after: .windowArrangement) {
+                Button(L10n.text("Open Comparison Window")) { openWindow(id: "capture-comparison") }
+            }
             CommandGroup(replacing: .printItem) {
                 Button(L10n.text("Print Requests…")) { model.printFlows() }
                     .keyboardShortcut("p")
                     .disabled(model.filtered.isEmpty || model.searchingBodies)
             }
         }
+        Window(L10n.text("Capture Comparison"), id: "capture-comparison") {
+            IndependentComparisonView(model: model)
+        }.defaultSize(width: 1100, height: 730)
         Settings { EngineSettings(updates: updates, model: model).frame(width: 640) }
     }
 }
@@ -92,9 +99,51 @@ private enum RequestRowDensity: String, CaseIterable, Identifiable {
     }
 }
 
+private enum InspectorPlacement: String, CaseIterable, Identifiable {
+    case trailing, bottom, hidden
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .trailing: L10n.text("Inspector on Right")
+        case .bottom: L10n.text("Inspector Below")
+        case .hidden: L10n.text("Hide Inspector")
+        }
+    }
+}
+
+private enum MessageSection: CaseIterable, Identifiable {
+    case body, headers, query, graphQL, webSocket
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .body: L10n.text("Body")
+        case .headers: L10n.text("Headers")
+        case .query: L10n.text("Query Parameters")
+        case .graphQL: "GraphQL"
+        case .webSocket: "WebSocket"
+        }
+    }
+}
+
+private struct SavedRequestFilter: Codable, Identifiable {
+    var id = UUID()
+    var name: String
+    var query: String
+    var methods: Set<String>
+    var types: Set<String>
+    var statuses: Set<String>
+}
+
 struct MainView: View {
     @ObservedObject var model: AppModel
+    @Environment(\.openWindow) private var openWindow
     @AppStorage("requestRowDensity") private var rowDensity = RequestRowDensity.standard
+    @AppStorage("inspectorPlacement") private var inspectorPlacement = InspectorPlacement.trailing
+    @AppStorage("savedRequestFilters") private var savedFilterData = Data()
+    @State private var showsSavedFilters = false
+    @State private var filterName = ""
+    @State private var messageSection = MessageSection.body
+    @State private var fieldSearch = ""
     @State private var showTypeFilters = false
     @State private var showStatusFilters = false
     @State private var enablingSimulatorProxy = false
@@ -270,10 +319,7 @@ struct MainView: View {
                     BreakpointControls(request: pending, model: model).id(pending.id)
                 }
                 Divider()
-                HSplitView {
-                    flowList.frame(minWidth: 470, maxHeight: .infinity, alignment: .top)
-                    inspector.frame(minWidth: 300, idealWidth: 430, maxHeight: .infinity, alignment: .top)
-                }.frame(maxHeight: .infinity)
+                captureWorkspace.frame(maxHeight: .infinity)
                 if showLogs {
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
@@ -299,8 +345,13 @@ struct MainView: View {
                 }.padding(.horizontal, 16).padding(.vertical, 10)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
+        .onChange(of: editingResponseOverride?.id) { _, id in
+            if id != nil && inspectorPlacement == .hidden { inspectorPlacement = .trailing }
+        }
         .onChange(of: model.selection) { _, _ in
             detailTab = "Response"
+            messageSection = .body
+            fieldSearch = ""
         }
         .sheet(item: $comparison) { pair in
             ResponseComparisonView(pair: pair)
@@ -389,6 +440,73 @@ struct MainView: View {
         .help(title)
     }
 
+    @ViewBuilder private var captureWorkspace: some View {
+        switch inspectorPlacement {
+        case .trailing:
+            HSplitView {
+                flowList.frame(minWidth: 470, maxHeight: .infinity, alignment: .top)
+                inspector.frame(minWidth: 300, idealWidth: 430, maxHeight: .infinity, alignment: .top)
+            }
+        case .bottom:
+            VSplitView {
+                flowList.frame(minHeight: 140, idealHeight: 350, maxHeight: .infinity)
+                inspector.frame(minHeight: 185, idealHeight: 320, maxHeight: .infinity)
+            }
+        case .hidden:
+            flowList
+        }
+    }
+
+    private var savedFilters: [SavedRequestFilter] {
+        (try? JSONDecoder().decode([SavedRequestFilter].self, from: savedFilterData)) ?? []
+    }
+
+    private func updateSavedFilters(_ filters: [SavedRequestFilter]) {
+        if let data = try? JSONEncoder().encode(filters) { savedFilterData = data }
+    }
+
+    private var savedFilterOptions: some View {
+        let name = filterName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let presets = savedFilters
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(L10n.text("Saved Filters")).font(.headline)
+            HStack {
+                TextField(L10n.text("Filter Name"), text: $filterName)
+                Button(L10n.text("Save Current Filter")) {
+                    let preset = SavedRequestFilter(name: name, query: model.query, methods: model.selectedMethods,
+                                                    types: model.selectedTypes, statuses: model.selectedStatuses)
+                    updateSavedFilters(presets + [preset])
+                    filterName = ""
+                }.disabled(name.isEmpty || presets.count >= 30)
+            }
+            if !presets.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(presets) { preset in
+                            HStack {
+                                Button {
+                                    model.query = preset.query
+                                    model.selectedMethods = preset.methods
+                                    model.selectedTypes = preset.types
+                                    model.selectedStatuses = preset.statuses
+                                    showsSavedFilters = false
+                                } label: {
+                                    Text(preset.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                }.buttonStyle(.borderless)
+                                Button(role: .destructive) {
+                                    updateSavedFilters(presets.filter { $0.id != preset.id })
+                                } label: {
+                                    Image(systemName: "trash")
+                                }.buttonStyle(.borderless)
+                                    .accessibilityLabel(L10n.text("Delete Saved Filter {0}", preset.name))
+                            }
+                        }
+                    }.padding(2)
+                }.frame(height: min(CGFloat(presets.count) * 30 + 6, 170))
+            }
+        }.padding(14).frame(width: 365)
+    }
+
     private var header: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
@@ -408,6 +526,18 @@ struct MainView: View {
             Button { model.capturing ? model.stopCapture() : model.startCapture() } label: {
                 Label(model.capturing ? L10n.text("Stop Capture") : L10n.text("Start Capture"), systemImage: model.capturing ? "stop.circle" : "record.circle")
             }.buttonStyle(.borderedProminent)
+            Menu {
+                Picker(L10n.text("Inspector Layout"), selection: $inspectorPlacement) {
+                    ForEach(InspectorPlacement.allCases) { placement in
+                        Text(placement.title).tag(placement)
+                    }
+                }
+                Divider()
+                Button(L10n.text("Open Comparison Window")) { openWindow(id: "capture-comparison") }
+            } label: {
+                Label(L10n.text("Inspector Layout"), systemImage: "rectangle.split.2x1")
+                    .labelStyle(.iconOnly)
+            }.help(L10n.text("Inspector Layout"))
             Toggle(isOn: $showLogs) { Label(L10n.text("Engine Log"), systemImage: "terminal").labelStyle(.iconOnly) }.toggleStyle(.button)
                 .help(L10n.text("Show or Hide Engine Log")).accessibilityLabel(L10n.text("Show or Hide Engine Log"))
         }.padding(20)
@@ -515,6 +645,9 @@ struct MainView: View {
                     .help(L10n.text("Clear Rule Filter"))
                 }
                 Spacer(minLength: 0)
+                Button { showsSavedFilters.toggle() } label: {
+                    Label(L10n.text("Saved Filters"), systemImage: "bookmark")
+                }.popover(isPresented: $showsSavedFilters, arrowEdge: .bottom) { savedFilterOptions }
                 if model.showsOverriddenCalls || !model.selectedMethods.isEmpty || !model.selectedTypes.isEmpty
                     || !model.selectedStatuses.isEmpty || !model.query.isEmpty {
                     Button(L10n.text("Reset Filters"), action: resetFilters).buttonStyle(.link).font(.caption)
@@ -713,6 +846,10 @@ struct MainView: View {
                             HStack(spacing: 6) {
                                 Text(flow.path).font(.system(.body, design: .monospaced))
                                     .lineLimit(1).truncationMode(.middle)
+                                if !flow.operationLabel.isEmpty {
+                                    flowChip(flow.operationLabel, tint: .purple)
+                                        .help(flow.operationLabel)
+                                }
                                 if rowDensity == .compact && flow.responseOverrideID != nil {
                                     Image(systemName: "arrow.triangle.branch")
                                         .accessibilityLabel(L10n.text("Overridden"))
@@ -739,6 +876,11 @@ struct MainView: View {
                     TableColumn(L10n.text("Status"), value: \.status) { flow in
                         statusChip(flow.status)
                     }.width(min: 48, ideal: 60).customizationID("status")
+                    TableColumn(L10n.text("GraphQL Operation"), value: \.operationLabel) { flow in
+                        Text(flow.operationLabel.isEmpty ? "—" : flow.operationLabel)
+                            .font(.caption.monospaced()).lineLimit(1)
+                    }.width(min: 75, ideal: 120).customizationID("graphqlOperation")
+                        .defaultVisibility(.hidden)
                     TableColumn(L10n.text("CDN Cache"), value: \.cacheSummary) { flow in
                         Text(flow.cacheSummary.isEmpty ? "—" : flow.cacheSummary)
                             .font(.caption).lineLimit(1)
@@ -1014,49 +1156,57 @@ struct MainView: View {
                     Text(L10n.text("Request")).tag("Request")
                     Text(L10n.text("Response")).tag("Response")
                 }.pickerStyle(.segmented)
+                .onChange(of: detailTab) { _, _ in
+                    if [.query, .graphQL, .webSocket].contains(messageSection) { messageSection = .body }
+                    fieldSearch = ""
+                }
+                let isRequest = detailTab == "Request" && flow.method != "TLS"
+                let headers = isRequest ? flow.requestHeaders : flow.responseHeaders
+                if flow.method != "TLS" {
+                    let sections: [MessageSection] = [.body, .headers]
+                        + (isRequest ? [.query] : [])
+                        + (isRequest && flow.graphQLOperations != nil ? [.graphQL] : [])
+                        + (!isRequest && flow.status == 101 ? [.webSocket] : [])
+                    Picker(L10n.text("Message Section"), selection: $messageSection) {
+                        ForEach(sections) { section in Text(section.title).tag(section) }
+                    }.pickerStyle(.segmented).labelsHidden()
+                        .onChange(of: messageSection) { _, _ in fieldSearch = "" }
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         if !flow.error.isEmpty { Label(flow.error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-                        let isRequest = detailTab == "Request" && flow.method != "TLS"
-                        let headers = isRequest ? flow.requestHeaders : flow.responseHeaders
-                        HStack {
-                            Text(flow.method == "TLS" ? L10n.text("TLS Diagnostics") : L10n.text("Body")).font(.headline)
-                            Spacer()
-                            Picker(L10n.text("Body View"), selection: $prettyBody) {
-                                Text("Raw").tag(false)
-                                Text("Pretty").tag(true)
-                            }.pickerStyle(.segmented).labelsHidden().frame(width: 132)
-                        }
-                        if isRequest ? flow.requestBodyTruncated : flow.responseBodyTruncated {
-                            Label(L10n.text("Display and export are limited to the first 64 KiB of the body."), systemImage: "scissors").font(.caption)
-                        }
-                        let unavailable = isRequest ? flow.requestBodyUnavailable : flow.responseBodyUnavailable
-                        let body = isRequest ? flow.requestBody : flow.responseBody
-                        if !body.isEmpty {
-                            BodyCodeView(bodyText: body, headers: headers, pretty: prettyBody)
-                                .id(detailTab + flow.id)
+                        if messageSection == .webSocket && !isRequest && flow.status == 101 {
+                            WebSocketInspector(frames: model.webSocketFrames.filter { $0.flowID == flow.id }).id(flow.id)
+                        } else if messageSection == .graphQL && isRequest {
+                            GraphQLInspector(flow: flow)
+                        } else if messageSection == .headers && flow.method != "TLS" {
+                            messageFields(headers.filter { $0.count == 2 }.map { ($0[0], $0[1]) })
+                            if !isRequest { cacheDetails(flow) }
+                        } else if messageSection == .query && isRequest {
+                            let items = URLComponents(string: flow.url)?.queryItems ?? []
+                            messageFields(items.map { ($0.name, $0.value ?? "") })
                         } else {
-                            Text(bodyPlaceholder(flow, isRequest: isRequest, unavailable: unavailable))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Divider()
-                        if !isRequest && (!flow.cacheEvidence.isEmpty || flow.cacheAge != nil) {
-                            Text(L10n.text("CDN Cache")).font(.headline)
-                            ForEach(Array(flow.cacheEvidence.enumerated()), id: \.offset) { _, evidence in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(evidence.provider + " · " + evidence.status).font(.caption.weight(.semibold))
-                                    Text(evidence.header + ": " + evidence.value)
-                                        .font(.caption.monospaced()).textSelection(.enabled)
-                                }
+                            HStack {
+                                Text(flow.method == "TLS" ? L10n.text("TLS Diagnostics") : L10n.text("Body")).font(.headline)
+                                Spacer()
+                                Picker(L10n.text("Body View"), selection: $prettyBody) {
+                                    Text("Raw").tag(false)
+                                    Text("Pretty").tag(true)
+                                }.pickerStyle(.segmented).labelsHidden().frame(width: 132)
                             }
-                            if let age = flow.cacheAge {
-                                Text("Age: " + age).font(.caption.monospaced()).textSelection(.enabled)
+                            if isRequest ? flow.requestBodyTruncated : flow.responseBodyTruncated {
+                                Label(L10n.text("Display and export are limited to the first 64 KiB of the body."), systemImage: "scissors").font(.caption)
                             }
-                            Divider()
+                            let unavailable = isRequest ? flow.requestBodyUnavailable : flow.responseBodyUnavailable
+                            let body = isRequest ? flow.requestBody : flow.responseBody
+                            if !body.isEmpty {
+                                BodyCodeView(bodyText: body, headers: headers, pretty: prettyBody)
+                                    .id(detailTab + flow.id)
+                            } else {
+                                Text(bodyPlaceholder(flow, isRequest: isRequest, unavailable: unavailable))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
-                        Text(L10n.text("Headers")).font(.headline)
-                        Text(headers.filter { $0.count == 2 }.map { "\($0[0]): \($0[1])" }.joined(separator: "\n"))
-                            .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.id(flow.id)
             }.padding(16)
@@ -1068,6 +1218,52 @@ struct MainView: View {
             ) {}
         }
     }
+    private func messageFields(_ pairs: [(String, String)]) -> some View {
+        let matching = pairs.filter { name, value in
+            fieldSearch.isEmpty || name.localizedCaseInsensitiveContains(fieldSearch)
+                || value.localizedCaseInsensitiveContains(fieldSearch)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            if !pairs.isEmpty {
+                TextField(L10n.text("Filter names or values"), text: $fieldSearch)
+                    .textFieldStyle(.roundedBorder)
+            }
+            if matching.isEmpty {
+                Text(L10n.text(pairs.isEmpty ? "No Fields" : "No Matching Fields"))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(matching.enumerated()), id: \.offset) { index, pair in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(pair.0).fontWeight(.semibold)
+                            .frame(width: 112, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(pair.1).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }.font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                    if index < matching.count - 1 { Divider() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func cacheDetails(_ flow: CapturedFlow) -> some View {
+        if !flow.cacheEvidence.isEmpty || flow.cacheAge != nil {
+            Divider()
+            Text(L10n.text("CDN Cache")).font(.headline)
+            ForEach(Array(flow.cacheEvidence.enumerated()), id: \.offset) { _, evidence in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(evidence.provider + " · " + evidence.status).font(.caption.weight(.semibold))
+                    Text(evidence.header + ": " + evidence.value)
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
+            if let age = flow.cacheAge {
+                Text("Age: " + age).font(.caption.monospaced()).textSelection(.enabled)
+            }
+        }
+    }
+
     private func bodyPlaceholder(_ flow: CapturedFlow, isRequest: Bool, unavailable: Bool) -> String {
         if flow.method == "TLS" { return L10n.text("No decrypted HTTP message was captured.") }
         if !isRequest && flow.status == 304 { return L10n.text("HTTP 304 has no response body. The browser uses its cached copy.") }

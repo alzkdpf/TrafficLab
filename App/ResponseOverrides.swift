@@ -32,6 +32,7 @@ struct ResponseOverride: Codable, Identifiable {
     let method: String
     var capturedOrigin: CapturedOrigin?
     var corsAllowedOrigin: String?
+    var graphQLOperation: String?
     var corsAllowsCredentials: Bool?
 
     static func validCORSOrigin(_ value: String) -> Bool {
@@ -105,6 +106,8 @@ struct ResponseOverride: Codable, Identifiable {
             let origin = CapturedOrigin(scheme: scheme, port: url.port ?? (scheme == "https" ? 443 : 80))
             guard origin.valid else { return nil }
             capturedOrigin = origin
+            if let names = flow.graphQLOperations, names.count == 1,
+               let name = names.first, !name.isEmpty { graphQLOperation = name }
             let requestOrigins = flow.requestHeaders.filter { $0.count == 2 && $0[0].lowercased() == "origin" }
             let allowed = flow.responseHeaders.filter { $0.count == 2 && $0[0].lowercased() == "access-control-allow-origin" }
             if requestOrigins.count == 1, allowed.count == 1,
@@ -141,6 +144,10 @@ struct ResponseOverride: Codable, Identifiable {
             && (200...599).contains(status) && body.utf8.count <= 65536
             && ["application/json", "text/html", "text/plain"].contains(contentType)
             && capturedOrigin?.valid != false
+            && (graphQLOperation.map {
+                !$0.contains(where: \.isWhitespace) &&
+                $0.range(of: #"^[_A-Za-z][_0-9A-Za-z]{0,127}$"#, options: .regularExpression) != nil
+            } ?? true)
             && (corsAllowedOrigin.map(Self.validCORSOrigin) ?? true)
             && options.count <= Self.maximumAlternatives && options.allSatisfy(\.valid)
             && Set(options.map(\.id)).count == options.count
@@ -175,6 +182,10 @@ struct ResponseOverrideEditor: View {
                     Text(L10n.text("Saving an enabled rule starts HTTP Proxy capture and includes this host in Inspect Domains. If needed, TrafficLab will ask you to trust its CA for HTTPS."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                TextField(L10n.text("GraphQL Operation"), text: Binding(
+                    get: { rule.graphQLOperation ?? "" },
+                    set: { rule.graphQLOperation = $0.isEmpty ? nil : $0 }
+                ), prompt: Text(L10n.text("Any Operation")))
                 TextField(L10n.text("Allowed Browser Origin"), text: Binding(
                     get: { rule.corsAllowedOrigin ?? "" },
                     set: { value in

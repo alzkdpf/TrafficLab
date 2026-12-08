@@ -26,26 +26,43 @@ struct HostsEditor: View {
                 }
             }.disabled(!loaded)
             HSplitView {
-                List(selection: $selected) {
+                List {
                     ForEach(profiles) { profile in
-                        HStack {
-                            Text(profile.name).lineLimit(1)
-                            Spacer(minLength: 8)
+                        let editing = selected == profile.id
+                        let active = model.activeHostsProfile?.id == profile.id
+                        HStack(spacing: 8) {
+                            Button {
+                                selected = profile.id
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(profile.name).fontWeight(editing ? .semibold : .regular).lineLimit(1)
+                                    if active {
+                                        Label(L10n.text("Profile Active"), systemImage: "checkmark.circle")
+                                            .font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(editing ? .isSelected : [])
                             Toggle(profile.name, isOn: Binding(
-                                get: { model.activeHostsProfile?.id == profile.id },
+                                get: { active },
                                 set: { enabled in
                                     if enabled { apply(profile) }
                                     else { removeSystemProfile() }
                                 }
                             ))
                             .toggleStyle(.switch)
+                            .tint(.green)
                             .labelsHidden()
                             .controlSize(.small)
                             .help(L10n.text("Apply or remove this Hosts profile"))
                         }
-                        .tag(profile.id)
+                        .padding(.horizontal, 7).padding(.vertical, 5)
+                        .background(editing ? Color.primary.opacity(0.09) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 6))
+                        .listRowInsets(EdgeInsets(top: 2, leading: 4, bottom: 2, trailing: 4))
                     }
-                }.frame(minWidth: 175, idealWidth: 200, maxWidth: 260)
+                }.listStyle(.plain).frame(minWidth: 175, idealWidth: 200, maxWidth: 260)
                 if let index = profiles.firstIndex(where: { $0.id == selected }) {
                     VStack {
                         TextField(L10n.text("Profile Name"), text: $profiles[index].name)

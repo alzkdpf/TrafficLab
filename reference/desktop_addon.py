@@ -39,6 +39,61 @@ _override_snapshot = None
 _override_rules = []
 
 
+GRAPHQL_NAME = re.compile(r"[_A-Za-z][_0-9A-Za-z]{0,127}")
+GRAPHQL_IGNORED = r"(?:[\s,\ufeff]+|#[^\r\n]*)*+"
+GRAPHQL_DOCUMENT = re.compile(
+    GRAPHQL_IGNORED + r"(?:\{|(?:query|mutation|subscription)\b"
+    + GRAPHQL_IGNORED + r"(?:([_A-Za-z][_0-9A-Za-z]*)" + GRAPHQL_IGNORED + r")?[{(@]"
+    + r"|fragment\s+[_A-Za-z][_0-9A-Za-z]*\s+on\s+[_A-Za-z][_0-9A-Za-z]*"
+    + GRAPHQL_IGNORED + r"[{@])"
+)
+
+
+def graphql_operations(request):
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    try:
+        if request.method == "GET":
+            if len(request.path) > 8192:
+                return ()
+            values = [dict(request.query.items())]
+        elif request.method == "POST" and (media_type == "application/json" or media_type.endswith("+json")):
+            if request.raw_content is None or len(request.raw_content) > BODY_LIMIT:
+                return ()
+            data = request.get_content(strict=False)
+            if not data or len(data) > BODY_LIMIT:
+                return ()
+            value = json.loads(data)
+            values = value if isinstance(value, list) else [value]
+        elif request.method == "POST" and media_type == "application/graphql":
+            if request.raw_content is None or len(request.raw_content) > BODY_LIMIT:
+                return ()
+            document = request.get_content(strict=False)
+            if not document or len(document) > BODY_LIMIT:
+                return ()
+            values = [{"query": document.decode("utf-8")}]
+        else:
+            return ()
+    except (ValueError, RecursionError):
+        return ()
+    if not values or len(values) > 32:
+        return ()
+    names = []
+    for data in values:
+        if not isinstance(data, dict):
+            return ()
+        document = data.get("query")
+        extensions = data.get("extensions")
+        persisted = isinstance(extensions, dict) and isinstance(extensions.get("persistedQuery"), dict)
+        match = GRAPHQL_DOCUMENT.match(document) if isinstance(document, str) else None
+        if match is None and not persisted:
+            return ()
+        name = data.get("operationName")
+        if name is None and match is not None:
+            name = match[1]
+        names.append(name if isinstance(name, str) and GRAPHQL_NAME.fullmatch(name) else "")
+    return tuple(names)
+
+
 def response_overrides():
     global _override_snapshot, _override_rules
     if not OVERRIDE_FILE:
@@ -99,9 +154,12 @@ def response_overrides():
                     or re.fullmatch(r"https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", cors_origin) is None
                 ):
                     cors_origin = None
+                operation = rule.get("graphQLOperation")
+                if operation is not None and (not isinstance(operation, str) or not GRAPHQL_NAME.fullmatch(operation)):
+                    continue
                 _override_rules.append((rule["host"], rule["method"], regex.compile(rule["pattern"]),
                                         status, profile, payload, identifier, origin,
-                                        cors_origin, rule.get("corsAllowsCredentials") is True))
+                                        cors_origin, rule.get("corsAllowsCredentials") is True, operation))
             except (KeyError, ValueError, TypeError, AttributeError, regex.error):
                 print("TLOVERRIDEERROR A response override rule has an invalid pattern or value.", flush=True)
     except (OSError, ValueError):
@@ -116,7 +174,7 @@ def override_response(flow):
     if not in_capture_scope(host) or len(request.path) > 8192:
         return False
     local_target = host in LOOPBACK or route.get("host") in LOOPBACK
-    for rule_host, method, pattern, status, media_type, payload, identifier, origin, cors_origin, credentials in response_overrides():
+    for rule_host, method, pattern, status, media_type, payload, identifier, origin, cors_origin, credentials, operation in response_overrides():
         if host != rule_host or request.method != method:
             continue
         if origin is None:
@@ -128,7 +186,7 @@ def override_response(flow):
             matched = pattern.fullmatch(request.path, timeout=0.005)
         except TimeoutError:
             return False
-        if matched is None:
+        if matched is None or (operation is not None and graphql_operations(request) != (operation,)):
             continue
         body_bytes = b"" if request.method == "HEAD" or status in {204, 205, 304} else payload
         headers = {"Content-Type": media_type + "; charset=utf-8", "Cache-Control": "no-store"}
@@ -314,6 +372,7 @@ def emit(flow):
         "size": len(flow.response.raw_content or b"") if flow.response else 0,
         "error": str(flow.error) if flow.error else "",
         "responseOverrideID": flow.metadata.get("trafficlab_response_override_id"),
+        "graphQLOperations": graphql_operations(flow.request) or None,
     }
     print("TLFLOW " + json.dumps(event, ensure_ascii=False), flush=True)
 
@@ -327,6 +386,22 @@ async def response(flow: http.HTTPFlow):
 
 def error(flow: http.HTTPFlow):
     emit(flow)
+
+
+def websocket_message(flow: http.HTTPFlow):
+    if not flow.websocket or not in_capture_scope(flow.metadata.get("trafficlab_original_host", flow.request.host)):
+        return
+    message = flow.websocket.messages[-1]
+    limit = 4096
+    preview = message.content[:limit]
+    event = {
+        "flowID": flow.id, "sequence": len(flow.websocket.messages),
+        "timestamp": message.timestamp, "sent": message.from_client,
+        "isText": message.is_text, "length": len(message.content),
+        "preview": preview.decode("utf-8", errors="replace") if message.is_text else preview.hex(" "),
+        "truncated": len(message.content) > limit,
+    }
+    print("TLWS " + json.dumps(event, ensure_ascii=False), flush=True)
 
 
 def emit_tls_failure(data, phase):

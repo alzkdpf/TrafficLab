@@ -27,6 +27,8 @@ struct CapturedFlow: Codable, Identifiable, Hashable {
     var storedType: String?
     var storedCache: String?
     var storedCanReplay: Bool?
+    var graphQLOperations: [String]?
+    var operationLabel: String { (graphQLOperations ?? []).filter { !$0.isEmpty }.joined(separator: ", ") }
 
     var summary: CapturedFlow {
         CapturedFlow(id: id, url: url, method: method, status: status, timestamp: timestamp,
@@ -36,12 +38,12 @@ struct CapturedFlow: Codable, Identifiable, Hashable {
                      requestBodyUnavailable: requestBodyUnavailable, responseBodyUnavailable: responseBodyUnavailable,
                      size: size, error: error, responseOverrideID: responseOverrideID,
                      storedHost: host.lowercased(), storedType: resourceType, storedCache: cacheSummary,
-                     storedCanReplay: curlArguments != nil)
+                     storedCanReplay: curlArguments != nil, graphQLOperations: graphQLOperations)
     }
 
     var completionSortValue: Double { completedTimestamp ?? -.infinity }
     func matchesSearch(_ query: String) -> Bool {
-        query.isEmpty || "\(method) \(url) \(status)".localizedCaseInsensitiveContains(query)
+        query.isEmpty || "\(method) \(url) \(status) \(operationLabel)".localizedCaseInsensitiveContains(query)
             || responseBody.localizedCaseInsensitiveContains(query)
     }
     var host: String { storedHost ?? URL(string: url)?.host ?? url }
@@ -63,6 +65,7 @@ struct RegisteredProject: Codable, Identifiable, Hashable {
 private final class CaptureStreamDecoder: @unchecked Sendable {
     enum Event {
         case flow(CapturedFlow)
+        case webSocket(WebSocketFrame)
         case message(String)
     }
 
@@ -80,6 +83,9 @@ private final class CaptureStreamDecoder: @unchecked Sendable {
             if line.starts(with: "TLFLOW ".utf8),
                let flow = try? decoder.decode(CapturedFlow.self, from: Data(line.dropFirst(7))) {
                 events.append(.flow(flow))
+            } else if line.starts(with: "TLWS ".utf8),
+                      let frame = try? decoder.decode(WebSocketFrame.self, from: Data(line.dropFirst(5))) {
+                events.append(.webSocket(frame))
             } else {
                 events.append(.message(String(decoding: line, as: UTF8.self)))
             }
@@ -98,6 +104,8 @@ final class AppModel: ObservableObject {
     private var flowRevision = 0
     private var positions: [String: Int] = [:]
     private var history: CaptureHistory?
+    @Published private(set) var webSocketFrames: [WebSocketFrame] = []
+    private var pendingWebSocketFrames: [WebSocketFrame] = []
 
     func capturedFlow(_ id: String) -> CapturedFlow? {
         if let selectedDetail, selectedDetail.id == id { return selectedDetail }
@@ -111,6 +119,8 @@ final class AppModel: ObservableObject {
             captureFlush?.cancel()
             captureFlush = nil
             pendingCaptureBatch.removeAll()
+            pendingWebSocketFrames.removeAll()
+            webSocketFrames.removeAll()
             bodySearchTask?.cancel()
             bodySearchTask = nil
             searchingBodies = false
@@ -787,7 +797,7 @@ final class AppModel: ObservableObject {
         let limit = min(200, max(1, args["limit"] as? Int ?? 50))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.16", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.17", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]
@@ -891,6 +901,7 @@ final class AppModel: ObservableObject {
         for event in events {
             switch event {
             case .flow(let flow): pendingCaptureBatch.append(flow)
+            case .webSocket(let frame): pendingWebSocketFrames.append(frame)
             case .message(let text): messages.append(text)
             }
         }
@@ -910,9 +921,10 @@ final class AppModel: ObservableObject {
                 }
             } else { log(text + "\n") }
         }
-        if !batchUpdates || pendingCaptureBatch.count >= 128 {
+        let total = pendingCaptureBatch.count + pendingWebSocketFrames.count
+        if !batchUpdates || total >= 128 {
             flushCaptureBatch()
-        } else if captureFlush == nil && !pendingCaptureBatch.isEmpty {
+        } else if captureFlush == nil && total > 0 {
             let work = DispatchWorkItem { [weak self] in self?.flushCaptureBatch() }
             captureFlush = work
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50), execute: work)
@@ -925,6 +937,11 @@ final class AppModel: ObservableObject {
         let batch = pendingCaptureBatch
         pendingCaptureBatch = []
         ingest(batch)
+        if !pendingWebSocketFrames.isEmpty {
+            let retained = (webSocketFrames + pendingWebSocketFrames).suffix(512)
+            webSocketFrames = retained.filter { positions[$0.flowID] != nil }
+            pendingWebSocketFrames.removeAll()
+        }
     }
 
     private func ingest(_ batch: [CapturedFlow]) {
