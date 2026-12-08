@@ -18,15 +18,15 @@ struct CaptureDomainFilter: View {
             validationMessage = nil
             showingEditor.toggle()
         } label: {
-            Label(savedDomains.isEmpty ? "검사 도메인 · 전체" : "검사 도메인 · \(savedDomains.count)개",
+            Label(savedDomains.isEmpty ? L10n.text("Inspect Domains · All") : L10n.text("Inspect Domains · {0}", savedDomains.count),
                   systemImage: "line.3.horizontal.decrease.circle")
         }
         .popover(isPresented: $showingEditor, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("검사 도메인").font(.headline)
+                Text(L10n.text("Inspect Domains")).font(.headline)
                 Text(capturing
-                     ? "변경하면 목록이 즉시 갱신되고 캡처가 자동으로 다시 시작됩니다."
-                     : "목록이 비어 있으면 모든 도메인을 검사합니다.")
+                     ? L10n.text("Changes update the list immediately and restart capture.")
+                     : L10n.text("An empty list inspects all domains."))
                     .foregroundStyle(.secondary)
 
                 if !savedDomains.isEmpty {
@@ -40,7 +40,7 @@ struct CaptureDomainFilter: View {
                                         domains = savedDomains.filter { $0 != domain }.joined(separator: ", ")
                                         validationMessage = nil
                                     } label: {
-                                        Label("\(domain) 삭제", systemImage: "minus.circle")
+                                        Label(L10n.text("Remove {0}", domain), systemImage: "minus.circle")
                                             .labelStyle(.iconOnly)
                                     }
                                     .buttonStyle(.borderless)
@@ -51,19 +51,19 @@ struct CaptureDomainFilter: View {
                     .frame(height: min(CGFloat(savedDomains.count) * 28, 168))
                 }
 
-                Text("추가할 도메인").font(.subheadline.weight(.medium))
+                Text(L10n.text("Domain to Add")).font(.subheadline.weight(.medium))
                 HStack {
                     TextField("example.com, *.example.org", text: $entry)
-                        .accessibilityLabel("추가할 도메인")
+                        .accessibilityLabel(L10n.text("Domain to Add"))
                         .focused($entryFocused)
                         .onSubmit(addDomains)
-                    Button("추가", action: addDomains)
+                    Button(L10n.text("Add"), action: addDomains)
                         .disabled(entry.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 if let validationMessage {
                     Text(validationMessage).foregroundStyle(.red)
                 }
-                Text("쉼표로 여러 도메인을 입력할 수 있습니다. *.example.com은 하위 도메인에 적용됩니다.")
+                Text(L10n.text("Separate domains with commas. *.example.com matches subdomains."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(16)
@@ -74,12 +74,12 @@ struct CaptureDomainFilter: View {
 
     private func addDomains() {
         guard let entries = AppModel.parseCaptureDomains(entry), !entries.isEmpty else {
-            validationMessage = "도메인 이름 또는 *.example.com 형식을 입력하세요."
+            validationMessage = L10n.text("Enter a domain name or a pattern such as *.example.com.")
             return
         }
         let combined = Set(savedDomains).union(entries)
         guard combined.count <= 100 else {
-            validationMessage = "도메인은 최대 100개까지 추가할 수 있습니다."
+            validationMessage = L10n.text("You can add up to 100 domains.")
             return
         }
         domains = combined.sorted().joined(separator: ", ")

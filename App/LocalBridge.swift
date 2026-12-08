@@ -12,7 +12,7 @@ final class LocalBridge {
     init(path: String, handler: @escaping @MainActor ([String: Any]) -> [String: Any]) throws {
         self.path = path
         self.handler = handler
-        guard path.utf8.count < 104 else { throw NSError(domain: "TrafficLab", code: 1, userInfo: [NSLocalizedDescriptionKey: "MCP 소켓 경로가 너무 깁니다."]) }
+        guard path.utf8.count < 104 else { throw NSError(domain: "TrafficLab", code: 1, userInfo: [NSLocalizedDescriptionKey: L10n.text("The MCP socket path is too long.")]) }
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
@@ -24,14 +24,14 @@ final class LocalBridge {
             let attrs = try FileManager.default.attributesOfItem(atPath: path)
             guard attrs[.type] as? FileAttributeType == .typeSocket,
                   (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid() else {
-                throw NSError(domain: "TrafficLab", code: 2, userInfo: [NSLocalizedDescriptionKey: "기존 MCP 경로의 소유자 또는 유형이 올바르지 않습니다."])
+                throw NSError(domain: "TrafficLab", code: 2, userInfo: [NSLocalizedDescriptionKey: L10n.text("The existing MCP path has an unexpected owner or file type.")])
             }
             let test = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
             let active = withUnsafePointer(to: &address) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(test, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0 }
             }
             Darwin.close(test)
-            if active { throw NSError(domain: "TrafficLab", code: 3, userInfo: [NSLocalizedDescriptionKey: "다른 TrafficLab 앱이 MCP 소켓을 사용 중입니다."]) }
+            if active { throw NSError(domain: "TrafficLab", code: 3, userInfo: [NSLocalizedDescriptionKey: L10n.text("Another TrafficLab instance is using the MCP socket.")]) }
             try FileManager.default.removeItem(atPath: path)
         }
         descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)

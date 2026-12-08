@@ -30,12 +30,12 @@ struct CaptureCertificateTrust: Identifiable {
         var loginKeychain: SecKeychain?
         let code = SecKeychainCopyDomainDefault(.user, &loginKeychain)
         guard code == errSecSuccess, let keychain = loginKeychain else {
-            throw failure("사용자 키체인을 열 수 없습니다 (\(code)).")
+            throw failure(L10n.text("Could not open the user keychain ({0}).", code))
         }
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         var length = UInt32(path.count)
         let pathStatus = SecKeychainGetPath(keychain, &length, &path)
-        guard pathStatus == errSecSuccess else { throw failure("사용자 키체인 경로를 확인할 수 없습니다.") }
+        guard pathStatus == errSecSuccess else { throw failure(L10n.text("Could not locate the user keychain.")) }
 
         try run(["add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k",
                  String(cString: path), file.path])
@@ -55,7 +55,7 @@ struct CaptureCertificateTrust: Identifiable {
         process.waitUntilExit()
         if process.terminationStatus != 0 {
             let detail = String(decoding: data.prefix(4096), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw failure(detail.isEmpty ? "macOS 인증서 도구 종료 코드 \(process.terminationStatus)" : detail)
+            throw failure(detail.isEmpty ? L10n.text("macOS certificate tool exit code {0}", process.terminationStatus) : detail)
         }
     }
 

@@ -9,7 +9,7 @@ extension AppModel {
     func openCaptureBrowser(at url: URL? = nil) {
         guard replayAvailable else { return }
         guard let chrome = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.google.Chrome") else {
-            alert = "Google Chrome을 찾을 수 없습니다."
+            alert = L10n.text("Could not find Google Chrome.")
             return
         }
         let profile = captureChromeProfile
@@ -35,9 +35,9 @@ extension AppModel {
         NSWorkspace.shared.openApplication(at: chrome, configuration: config) { [weak self] app, error in
             DispatchQueue.main.async {
                 if let error {
-                    self?.alert = "캡처용 Chrome을 열 수 없습니다. " + error.localizedDescription
+                    self?.alert = L10n.text("Could not open Capture Chrome. ") + error.localizedDescription
                 } else if app != nil {
-                    self?.status = "캡처용 Chrome을 열었습니다. 이 창에서 새 요청을 보내세요."
+                    self?.status = L10n.text("Capture Chrome is open. Send a new request from that window.")
                 }
             }
         }

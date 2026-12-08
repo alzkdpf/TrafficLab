@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct TrafficLabApp: App {
     @StateObject private var model = AppModel()
+    @StateObject private var updates = AppUpdates()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
@@ -11,16 +12,29 @@ struct TrafficLabApp: App {
             MainView(model: model)
                 .frame(minWidth: 1040, minHeight: 700)
                 .onAppear { delegate.model = model }
+                .task { await updates.checkOnLaunch() }
+                .alert(L10n.text("TrafficLab Update"), isPresented: $updates.showInstallerPrompt) {
+                    if updates.readyInstaller != nil { Button(L10n.text("Open DMG")) { updates.openInstaller() } }
+                    Button(L10n.text("Close"), role: .cancel) {}
+                } message: {
+                    Text(updates.status)
+                }
         }
         .defaultSize(width: 1440, height: 900)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button(L10n.text("Check for Updates…")) {
+                    Task { await updates.check(showResult: true) }
+                }
+                .disabled(updates.busy)
+            }
             CommandGroup(replacing: .printItem) {
-                Button("호출 목록 인쇄…") { model.printFlows() }
+                Button(L10n.text("Print Requests…")) { model.printFlows() }
                     .keyboardShortcut("p")
                     .disabled(model.filtered.isEmpty)
             }
         }
-        Settings { EngineSettings(model: model).frame(width: 640) }
+        Settings { EngineSettings(updates: updates, model: model).frame(width: 640) }
     }
 }
 
@@ -49,6 +63,8 @@ struct MainView: View {
     @State private var certificateToTrust: CaptureCertificateTrust?
     @State private var installingCertificate = false
     @State private var showLocalRules = false
+    @State private var showResponseOverrides = false
+    @State private var editingResponseOverride: ResponseOverride?
     @State private var prettyBody = true
     @State private var retryFlow: CapturedFlow?
     @State private var requestDraft: RequestDraft?
@@ -57,6 +73,8 @@ struct MainView: View {
     @State private var detailTab = "Response"
     @State private var showLogs = false
     @State private var collapsedDomainGroups: Set<String> = []
+    @AppStorage("flowNewestAtBottom") private var newestAtBottom = true
+    @AppStorage("flowFollowLatest") private var followLatest = false
     @State private var columnSort: [KeyPathComparator<CapturedFlow>] = []
     @AppStorage("trafficTableColumns") private var tableColumns = TableColumnCustomization<CapturedFlow>()
     private static let captureTimeFormatter: DateFormatter = {
@@ -86,18 +104,18 @@ struct MainView: View {
                 }.padding(20)
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
-                    Picker("캡처 방식", selection: $model.localCapture) {
-                        Text("HTTP 프록시").tag(false)
-                        Text("Mac 앱 직접 캡처").tag(true)
+                    Picker(L10n.text("Capture Mode"), selection: $model.localCapture) {
+                        Text(L10n.text("HTTP Proxy")).tag(false)
+                        Text(L10n.text("Direct Mac Capture")).tag(true)
                     }.disabled(model.capturing)
                     if model.localCapture {
-                        TextField("프로세스 이름 또는 PID", text: $model.captureProcesses)
+                        TextField(L10n.text("Process Name or PID"), text: $model.captureProcesses)
                             .disabled(model.capturing)
-                        Text("쉼표로 구분 · 비우면 지원되는 발신 트래픽 전체")
+                        Text(L10n.text("Separate with commas. Leave empty to capture all supported outbound traffic."))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     if !model.usesLocalCapture {
-                        Text("프록시 127.0.0.1:\(String(model.port))")
+                        Text(L10n.text("Proxy 127.0.0.1:{0}", String(model.port)))
                             .font(.caption.monospaced()).textSelection(.enabled)
                         Button {
                             if let url = model.activeHostsProfile?.testURL {
@@ -108,10 +126,24 @@ struct MainView: View {
                                 model.openCaptureBrowser()
                             }
                         } label: {
-                            sidebarActionLabel("캡처용 Chrome 열기", icon: "globe")
+                            sidebarActionLabel(L10n.text("Open Capture Chrome"), icon: "globe")
                         }.disabled(!model.replayAvailable && model.activeHostsProfile?.testURL == nil)
-                        Text("일반 브라우저 창은 시스템 프록시를 설정해야 수집됩니다.")
+                        Text(L10n.text("Configure the system proxy to capture traffic from regular browser windows."))
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !model.usesLocalCapture {
+                        Button { showResponseOverrides.toggle() } label: {
+                            sidebarActionLabel(L10n.text("Response Overrides · {0}", model.responseOverrides.count), icon: "line.3.horizontal.decrease.circle")
+                        }
+                        .popover(isPresented: $showResponseOverrides, arrowEdge: .trailing) {
+                            responseOverrideRules
+                        }
+                        Button { showOverriddenCalls() } label: {
+                            sidebarActionLabel(
+                                L10n.text("Overridden Requests · {0}", model.scopedFlows.filter { $0.responseOverrideID != nil }.count),
+                                icon: "arrow.triangle.branch"
+                            )
+                        }
                     }
                     Toggle(isOn: Binding(
                         get: { model.simulatorProxy != nil },
@@ -120,52 +152,52 @@ struct MainView: View {
                             else { model.disableSimulatorProxy() }
                         }
                     )) {
-                        sidebarActionLabel("시뮬레이터 프록시", icon: "antenna.radiowaves.left.and.right")
+                        sidebarActionLabel(L10n.text("Simulator Proxy"), icon: "antenna.radiowaves.left.and.right")
                     }
                     .toggleStyle(.switch)
                     .padding(.leading, 12)
                     .disabled(enablingSimulatorProxy || openingSimulator ||
                               (model.simulatorProxy == nil && simulatorDomains.isEmpty))
                     if enablingSimulatorProxy {
-                        Text("프록시 연결 중…").font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.text("Connecting Proxy…")).font(.caption).foregroundStyle(.secondary)
                     } else if let proxy = model.simulatorProxy {
                         Text(proxy.networkService + " · " + proxy.hosts.sorted().joined(separator: ", "))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     } else if simulatorDomains.isEmpty {
-                        Text("검사 도메인이나 Hosts 프로필을 추가하면 켤 수 있습니다.")
+                        Text(L10n.text("Add an inspect domain or Hosts profile to enable this switch."))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Button { openSimulator() } label: {
-                        sidebarActionLabel(openingSimulator ? "시뮬레이터 여는 중…" : "iOS Simulator 열기", icon: "iphone")
+                        sidebarActionLabel(openingSimulator ? L10n.text("Opening Simulator…") : L10n.text("Open iOS Simulator"), icon: "iphone")
                     }
                     .disabled(enablingSimulatorProxy || openingSimulator)
-                    Text("HTTPS 본문을 검사하려면 클라이언트에서 캡처 CA를 신뢰해야 합니다.")
+                    Text(L10n.text("Trust the capture CA on the client to inspect HTTPS bodies."))
                         .font(.caption).foregroundStyle(.secondary)
                     Button {
                         if let url = model.activeCA, let certificate = CaptureCertificateTrust(url: url) {
                             certificateToTrust = certificate
                         } else {
-                            model.alert = "캡처를 시작한 뒤 공개 CA 파일이 생성되었는지 확인하세요."
+                            model.alert = L10n.text("Start capture and check whether the public CA file was generated.")
                         }
                     } label: {
-                        sidebarActionLabel(installingCertificate ? "CA 신뢰 설정 중…" : "캡처 CA 신뢰 설정…",
+                        sidebarActionLabel(installingCertificate ? L10n.text("Setting Up CA Trust…") : L10n.text("Set Up Capture CA Trust…"),
                                            icon: "checkmark.shield")
                     }.disabled(model.activeCA == nil || installingCertificate)
                     Button {
                         if let url = model.activeCA { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     } label: {
-                        sidebarActionLabel("CA 파일 위치 열기", icon: "folder")
+                        sidebarActionLabel(L10n.text("Show CA File in Finder"), icon: "folder")
                     }.disabled(model.activeCA == nil)
                     Divider()
-                    Button { showHosts = true } label: { sidebarActionLabel("Hosts 프로필", icon: "doc.text") }
-                    SettingsLink { sidebarActionLabel("엔진 설정", icon: "gearshape") }
+                    Button { showHosts = true } label: { sidebarActionLabel(L10n.text("Hosts Profiles"), icon: "doc.text") }
+                    SettingsLink { sidebarActionLabel(L10n.text("Engine Settings"), icon: "gearshape") }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
                 .padding(16)
                 List {
-                    Section("캡처된 도메인") {
-                        domainButton("전체 호출", host: "", count: model.scopedFlows.count, icon: "tray.full")
+                    Section(L10n.text("Captured Domains")) {
+                        domainButton(L10n.text("All Requests"), host: "", count: model.scopedFlows.count, icon: "tray.full")
                         ForEach(model.domainGroups, id: \.domain) { group in
                             if group.hosts.count == 1 && group.hosts.first?.host == group.domain {
                                 domainButton(group.domain, host: group.domain, count: group.count, icon: "globe", group: true)
@@ -205,12 +237,12 @@ struct MainView: View {
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Label("실행 로그", systemImage: "terminal").font(.headline)
+                            Label(L10n.text("Engine Log"), systemImage: "terminal").font(.headline)
                             Spacer()
-                            Button("로그 지우기") { model.logs = "" }.buttonStyle(.borderless)
+                            Button(L10n.text("Clear Log")) { model.logs = "" }.buttonStyle(.borderless)
                         }
                         ScrollView([.vertical, .horizontal]) {
-                            Text(model.logs.isEmpty ? "엔진과 프로젝트 실행 결과가 여기에 표시됩니다." : model.logs)
+                            Text(model.logs.isEmpty ? L10n.text("Engine and project command output appears here.") : model.logs)
                                 .font(.system(.caption, design: .monospaced))
                                 .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -222,7 +254,7 @@ struct MainView: View {
                         .foregroundStyle(model.capturing ? .red : .secondary)
                     Text(model.status).font(.caption).lineLimit(2)
                     Spacer()
-                    Text("\(model.filtered.count) / \(model.scopedFlows.count)건").font(.caption.monospacedDigit())
+                    Text(L10n.text("{0} / {1} requests", model.filtered.count, model.scopedFlows.count)).font(.caption.monospacedDigit())
                 }.padding(.horizontal, 16).padding(.vertical, 10)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -236,16 +268,19 @@ struct MainView: View {
             RequestEditor(draft: draft, model: model)
         }
         .sheet(isPresented: $showLocalRules) { LocalRuleEditor(model: model) }
+        .sheet(item: $editingResponseOverride) { rule in
+            ResponseOverrideEditor(model: model, rule: rule)
+        }
         .sheet(item: $certificateToTrust) { certificate in
             VStack(alignment: .leading, spacing: 12) {
-                Text("TrafficLab CA 신뢰 설정").font(.title2.weight(.semibold))
-                Text("현재 캡처 CA를 사용자 키체인에 추가하고 SSL용으로 신뢰합니다. 이 설정은 캡처용 Chrome 외에 이 사용자 계정의 다른 앱에도 적용될 수 있습니다.")
+                Text(L10n.text("Trust the TrafficLab CA")).font(.title2.weight(.semibold))
+                Text(L10n.text("Add the capture CA to your user keychain and trust it for SSL. This also affects other apps in your macOS account."))
                 Text("SHA-256").font(.caption.weight(.semibold))
                 Text(certificate.id).font(.caption.monospaced()).textSelection(.enabled)
                 HStack {
                     Spacer()
-                    Button("취소") { certificateToTrust = nil }.keyboardShortcut(.cancelAction)
-                    Button("SSL 신뢰 적용") {
+                    Button(L10n.text("Cancel")) { certificateToTrust = nil }.keyboardShortcut(.cancelAction)
+                    Button(L10n.text("Trust for SSL")) {
                         certificateToTrust = nil
                         installTrust(certificate)
                     }.buttonStyle(.borderedProminent)
@@ -253,15 +288,15 @@ struct MainView: View {
             }.padding(24).frame(width: 500)
         }
         .sheet(isPresented: $showHosts) { HostsEditor(model: model) }
-        .confirmationDialog("저장된 요청을 다시 전송할까요?", isPresented: Binding(
+        .confirmationDialog(L10n.text("Resend the saved request?"), isPresented: Binding(
             get: { retryFlow != nil }, set: { if !$0 { retryFlow = nil } }
         ), presenting: retryFlow) { flow in
-            Button("재전송", role: .destructive) { model.retry(flow) }
+            Button(L10n.text("Resend"), role: .destructive) { model.retry(flow) }
         } message: { flow in
-            Text("\(flow.method) \(flow.url)\n서버 상태가 바뀔 수 있습니다. 마스킹된 헤더는 제외됩니다.")
+            Text(L10n.text("{0} {1}\nThis may change server state. Redacted headers are left out.", flow.method, flow.url))
         }
         .alert("TrafficLab", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
-            Button("확인", role: .cancel) { model.alert = nil }
+            Button(L10n.text("OK"), role: .cancel) { model.alert = nil }
         } message: { Text(model.alert ?? "") }
     }
 
@@ -273,16 +308,16 @@ struct MainView: View {
                 installingCertificate = false
                 switch result {
                 case .success:
-                    model.status = "CA SSL 신뢰를 확인했습니다. 캡처용 Chrome을 종료 후 다시 열어주세요."
+                    model.status = L10n.text("SSL trust verified. Quit and reopen Capture Chrome.")
                 case .failure(let error):
-                    model.alert = "CA 신뢰 설정을 확인하지 못했습니다. " + error.localizedDescription
+                    model.alert = L10n.text("Could not verify CA trust. ") + error.localizedDescription
                 }
             }
         }
     }
 
     private func domainButton(_ title: String, host: String, count: Int, icon: String, group: Bool = false) -> some View {
-        let selected = model.selectedDomain == host && model.selectsDomainGroup == group
+        let selected = !model.showsOverriddenCalls && model.selectedDomain == host && model.selectsDomainGroup == group
         return Button {
             model.selectDomain(host, includeSubdomains: group)
         } label: {
@@ -306,24 +341,24 @@ struct MainView: View {
     private var header: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.selectedDomain.isEmpty ? "일반 캡처" : model.selectedDomain)
+                Text(model.showsOverriddenCalls ? L10n.text("Overridden Requests") : model.selectedDomain.isEmpty ? L10n.text("General Capture") : model.selectedDomain)
                     .font(.title2.weight(.semibold)).lineLimit(1)
-                Text(model.usesLocalCapture ? "Mac 앱 직접 캡처" : "HTTP 프록시 · 127.0.0.1:" + String(model.port))
+                Text(model.usesLocalCapture ? L10n.text("Direct Mac Capture") : L10n.text("HTTP Proxy · 127.0.0.1:") + String(model.port))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             CaptureDomainFilter(domains: $model.captureDomains, capturing: model.capturing)
             Button { showLocalRules = true } label: {
-                Label("트래픽 규칙", systemImage: "slider.horizontal.3")
+                Label(L10n.text("Traffic Rules"), systemImage: "slider.horizontal.3")
             }
             Button { requestDraft = RequestDraft() } label: {
-                Label("새 요청", systemImage: "square.and.pencil")
+                Label(L10n.text("New Request"), systemImage: "square.and.pencil")
             }.disabled(model.usesLocalCapture)
             Button { model.capturing ? model.stopCapture() : model.startCapture() } label: {
-                Label(model.capturing ? "캡처 중지" : "캡처 시작", systemImage: model.capturing ? "stop.circle" : "record.circle")
+                Label(model.capturing ? L10n.text("Stop Capture") : L10n.text("Start Capture"), systemImage: model.capturing ? "stop.circle" : "record.circle")
             }.buttonStyle(.borderedProminent)
-            Toggle(isOn: $showLogs) { Label("실행 로그", systemImage: "terminal").labelStyle(.iconOnly) }.toggleStyle(.button)
-                .help("실행 로그 표시 또는 숨기기").accessibilityLabel("실행 로그 표시 또는 숨기기")
+            Toggle(isOn: $showLogs) { Label(L10n.text("Engine Log"), systemImage: "terminal").labelStyle(.iconOnly) }.toggleStyle(.button)
+                .help(L10n.text("Show or Hide Engine Log")).accessibilityLabel(L10n.text("Show or Hide Engine Log"))
         }.padding(20)
     }
 
@@ -332,17 +367,17 @@ struct MainView: View {
         HStack(spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("URL, 호스트, 상태 또는 응답 본문 검색", text: $model.query)
-                    .textFieldStyle(.plain).focused($searchFocused).accessibilityLabel("호출 검색")
+                TextField(L10n.text("Search URL, host, status, or response body"), text: $model.query)
+                    .textFieldStyle(.plain).focused($searchFocused).accessibilityLabel(L10n.text("Search Requests"))
                 if !model.query.isEmpty {
                     Button { model.query = ""; searchFocused = true } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).accessibilityLabel("검색어 지우기")
+                        .buttonStyle(.plain).accessibilityLabel(L10n.text("Clear Search"))
                 }
             }.padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-            Button("호출 검색") { searchFocused = true }.keyboardShortcut("f").hidden()
+            Button(L10n.text("Search Requests")) { searchFocused = true }.keyboardShortcut("f").hidden()
                 .frame(width: 0, height: 0).accessibilityHidden(true)
             Menu {
-                Button("전체 유형") { model.selectedTypes.removeAll() }
+                Button(L10n.text("All Types")) { model.selectedTypes.removeAll() }
                 Divider()
                 ForEach(model.availableTypes, id: \.self) { type in
                     Toggle(type, isOn: Binding(
@@ -354,45 +389,63 @@ struct MainView: View {
                     ))
                 }
             } label: {
-                Label(model.selectedTypes.isEmpty ? "유형" : model.selectedTypes.sorted().joined(separator: ", "),
+                Label(model.selectedTypes.isEmpty ? L10n.text("Type") : model.selectedTypes.sorted().joined(separator: ", "),
                       systemImage: "doc")
                     .lineLimit(1)
             }
-            .help("응답 Content-Type 또는 URL 확장자로 필터링")
+            .help(L10n.text("Filter by response Content-Type or URL extension"))
             .disabled(model.availableTypes.isEmpty)
-            Picker("상태", selection: $model.statusFilter) {
+            Picker(L10n.text("Status"), selection: $model.statusFilter) {
                 ForEach(AppModel.statusGroups, id: \.self) { group in
-                    Text(group == "All" ? "전체" : group == "Errors" ? "전체 오류" : group).tag(group)
+                    Text(group == "All" ? L10n.text("All") : group == "Errors" ? L10n.text("All Errors") : group).tag(group)
                 }
                 if !model.observedStatusCodes.isEmpty {
                     Divider()
                     ForEach(model.observedStatusCodes, id: \.self) { code in
-                        Text(code == 0 ? "연결 실패" : String(code)).tag(String(code))
+                        Text(code == 0 ? L10n.text("Connection Failed") : String(code)).tag(String(code))
                     }
                 }
             }.frame(width: 125)
             Menu {
-                Button("JSON 내보내기…") { model.export("json") }
-                Button("HAR 내보내기…") { model.export("har") }
-                Button("CSV 내보내기…") { model.export("csv") }
+                Button(L10n.text("Export JSON…")) { model.export("json") }
+                Button(L10n.text("Export HAR…")) { model.export("har") }
+                Button(L10n.text("Export CSV…")) { model.export("csv") }
                 Divider()
-                Button("호출 목록 인쇄 / PDF…") { model.printFlows() }
-            } label: { Label("출력", systemImage: "square.and.arrow.up") }
+                Button(L10n.text("Print Requests or Save as PDF…")) { model.printFlows() }
+            } label: { Label(L10n.text("Export"), systemImage: "square.and.arrow.up") }
                 .disabled(model.filtered.isEmpty)
-            Button("지우기") { model.flows = []; model.selectDomain(""); comparisonBaseline = nil }.disabled(model.flows.isEmpty)
+            Button(L10n.text("Clear")) { model.flows = []; model.selectDomain(""); comparisonBaseline = nil }.disabled(model.flows.isEmpty)
         }
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    methodBadge("전체", selected: model.selectedMethods.isEmpty) { model.selectedMethods.removeAll() }
-                    ForEach(Set(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"] + model.flows.map(\.method)).sorted(), id: \.self) { method in
-                        methodBadge(method, selected: model.selectedMethods.contains(method)) {
-                            if !model.selectedMethods.insert(method).inserted { model.selectedMethods.remove(method) }
+            HStack(spacing: 8) {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        methodBadge(L10n.text("All"), selected: model.selectedMethods.isEmpty) { model.selectedMethods.removeAll() }
+                        ForEach(Set(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"] + model.flows.map(\.method)).sorted(), id: \.self) { method in
+                            methodBadge(method, selected: model.selectedMethods.contains(method)) {
+                                if !model.selectedMethods.insert(method).inserted { model.selectedMethods.remove(method) }
+                            }
                         }
                     }
+                }.scrollIndicators(.hidden).accessibilityLabel(L10n.text("HTTP Method Filter"))
+                Button {
+                    newestAtBottom.toggle()
+                    columnSort.removeAll()
+                } label: {
+                    Label(newestAtBottom ? L10n.text("Newest at Bottom") : L10n.text("Newest at Top"),
+                          systemImage: newestAtBottom ? "arrow.down" : "arrow.up")
                 }
-            }.scrollIndicators(.hidden).accessibilityLabel("HTTP 메서드 필터")
+                .help(L10n.text("Switch where new requests appear and restore capture order."))
+                Toggle(isOn: $followLatest) {
+                    Label(L10n.text("Auto-scroll"), systemImage: "arrow.up.and.down.text.horizontal")
+                }
+                .toggleStyle(.button)
+                .disabled(!columnSort.isEmpty)
+                .help(columnSort.isEmpty
+                      ? L10n.text("Follow the newest request as it arrives.")
+                      : L10n.text("Switch the newest-request position to restore capture order and use auto-scroll."))
+            }
             if !model.selectedMethods.isEmpty || !model.selectedTypes.isEmpty || model.statusFilter != "All" || !model.query.isEmpty {
-                Button("필터 초기화", action: resetFilters).buttonStyle(.link).font(.caption)
+                Button(L10n.text("Reset Filters"), action: resetFilters).buttonStyle(.link).font(.caption)
             }
         }.padding(.horizontal, 16).padding(.vertical, 12)
     }
@@ -412,6 +465,58 @@ struct MainView: View {
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func showOverriddenCalls(rule: UUID? = nil) {
+        model.selectDomain("")
+        model.showsOverriddenCalls = true
+        model.responseOverrideFilter = rule
+        showResponseOverrides = false
+    }
+
+    private var responseOverrideRules: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(L10n.text("Response Overrides")).font(.headline)
+            if model.responseOverrides.isEmpty {
+                Text(L10n.text("Create a rule from a request’s Actions menu."))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(model.responseOverrides) { rule in
+                            HStack {
+                                Toggle(rule.name, isOn: Binding(
+                                    get: { rule.enabled },
+                                    set: { enabled in
+                                        var edited = rule
+                                        edited.enabled = enabled
+                                        do { try model.saveResponseOverride(edited) }
+                                        catch { model.alert = error.localizedDescription }
+                                    }
+                                ))
+                                .lineLimit(1)
+                                Spacer()
+                                Menu {
+                                    Button(L10n.text("View Matching Requests")) { showOverriddenCalls(rule: rule.id) }
+                                    Button(L10n.text("Edit…")) {
+                                        showResponseOverrides = false
+                                        editingResponseOverride = rule
+                                    }
+                                    Button(L10n.text("Delete"), role: .destructive) {
+                                        do { try model.deleteResponseOverride(rule.id) }
+                                        catch { model.alert = error.localizedDescription }
+                                    }
+                                } label: {
+                                    Image(systemName: "ellipsis.circle").accessibilityLabel(L10n.text("Rule Actions"))
+                                }.menuStyle(.borderlessButton).fixedSize()
+                            }
+                        }
+                    }
+                }.frame(maxHeight: 240)
+            }
+            Text(L10n.text("Applies to loopback and development domains in the active Hosts profile. The earliest saved matching rule wins."))
+                .font(.caption).foregroundStyle(.secondary)
+        }.padding(16).frame(width: 330, alignment: .leading)
+    }
+
     private func sidebarActionLabel(_ title: String, icon: String) -> some View {
         Label {
             Text(title)
@@ -424,7 +529,7 @@ struct MainView: View {
     }
 
     private func panelEmptyState(
-        _ title: LocalizedStringKey,
+        _ title: String,
         icon: String,
         description: String,
         @ViewBuilder actions: () -> some View
@@ -444,75 +549,96 @@ struct MainView: View {
     @ViewBuilder private var flowList: some View {
         if model.scopedFlows.isEmpty {
             panelEmptyState(
-                "수집된 호출이 없습니다",
+                model.showsOverriddenCalls ? L10n.text("No Overridden Requests to Show") : L10n.text("No Requests Captured"),
                 icon: "network",
-                description: model.usesLocalCapture
-                    ? "캡처를 시작하고 대상 Mac 앱에서 새 연결을 발생시키세요."
-                    : "캡처를 시작한 뒤 클라이언트의 HTTP·HTTPS 프록시를 127.0.0.1:\(model.port)로 지정하세요."
+                description: model.showsOverriddenCalls
+                    ? L10n.text("Start capture and send a request that matches a rule.")
+                    : model.usesLocalCapture
+                    ? L10n.text("Start capture and open a new connection from the target Mac app.")
+                    : L10n.text("Start capture, then set the client’s HTTP and HTTPS proxy to 127.0.0.1:{0}.", model.port)
             ) {}
         } else {
             let visibleRows = model.filtered
-            Table(columnSort.isEmpty ? visibleRows : visibleRows.sorted(using: columnSort),
+            let orderedRows = columnSort.isEmpty
+                ? (newestAtBottom ? visibleRows : Array(visibleRows.reversed()))
+                : visibleRows.sorted(using: columnSort)
+            let followTarget = (followLatest && columnSort.isEmpty ? visibleRows.last : nil).map {
+                FlowTableFollow.Target(flowID: $0.id, rowCount: visibleRows.count, newestAtBottom: newestAtBottom)
+            }
+            Table(orderedRows,
                   selection: $model.selection, sortOrder: $columnSort, columnCustomization: $tableColumns) {
-                TableColumn("메서드", value: \.method) { flow in
+                TableColumn(L10n.text("Method"), value: \.method) { flow in
                     Text(flow.method).font(.system(.caption, design: .monospaced).weight(.medium))
                 }.width(min: 56, ideal: 68).customizationID("method")
-                TableColumn("호출", value: \.url) { flow in
+                TableColumn(L10n.text("Request Path"), value: \.url) { flow in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(flow.path).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                         Text(flow.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }.padding(.vertical, 3)
                 }.width(min: 150, ideal: 370).customizationID("url")
-                TableColumn("유형", value: \.resourceType) { flow in
+                TableColumn(L10n.text("Type"), value: \.resourceType) { flow in
                     Text(flow.resourceType).font(.caption.monospaced())
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(.quaternary, in: Capsule())
                 }.width(min: 50, ideal: 65).customizationID("type")
-                TableColumn("상태", value: \.status) { flow in
+                TableColumn(L10n.text("Status"), value: \.status) { flow in
                     Text(flow.status == 0 ? "ERR" : String(flow.status))
                         .foregroundStyle(flow.status == 0 || flow.status >= 400 ? .red : .primary)
                 }.width(min: 48, ideal: 60).customizationID("status")
-                TableColumn("CDN 캐시", value: \.cacheSummary) { flow in
+                TableColumn(L10n.text("CDN Cache"), value: \.cacheSummary) { flow in
                     Text(flow.cacheSummary.isEmpty ? "—" : flow.cacheSummary)
                         .font(.caption).lineLimit(1)
-                        .help(flow.cacheSummary.isEmpty ? "응답에 CDN 캐시 상태 헤더가 없습니다." : flow.cacheSummary)
+                        .help(flow.cacheSummary.isEmpty ? L10n.text("The response has no CDN cache status header.") : flow.cacheSummary)
                 }.width(min: 74, ideal: 130).customizationID("cdnCache")
-                TableColumn("호출 시간", value: \.timestamp) { flow in captureTime(flow.timestamp) }
+                TableColumn(L10n.text("Started"), value: \.timestamp) { flow in captureTime(flow.timestamp) }
                     .width(min: 82, ideal: 108).customizationID("started")
-                TableColumn("완료 시간", value: \.completionSortValue) { flow in captureTime(flow.completedTimestamp) }
+                TableColumn(L10n.text("Completed"), value: \.completionSortValue) { flow in captureTime(flow.completedTimestamp) }
                     .width(min: 82, ideal: 108).customizationID("completed")
                 TableColumn("ms", value: \.durationMs) { flow in
                     Text(String(format: "%.0f", flow.durationMs)).monospacedDigit()
                 }.width(min: 45, ideal: 58).customizationID("duration")
-                TableColumn("작업") { flow in
+                TableColumn(L10n.text("Actions")) { flow in
                     Menu {
-                        Button("응답 비교 기준으로 지정") {
+                        Button(L10n.text("Set as Comparison Baseline")) {
                             comparisonBaseline = flow
-                            model.status = "비교 기준 지정 · \(flow.method) \(flow.path)"
+                            model.status = L10n.text("Baseline set · {0} {1}", flow.method, flow.path)
                         }
                         if let baseline = comparisonBaseline, baseline.id != flow.id {
-                            Button("기준 응답과 비교…") {
+                            Button(L10n.text("Compare with Baseline…")) {
                                 comparison = ResponseComparison(baseline: baseline, current: flow)
                             }
                         }
                         if comparisonBaseline != nil {
-                            Button("비교 기준 해제") { comparisonBaseline = nil }
+                            Button(L10n.text("Clear Baseline")) { comparisonBaseline = nil }
                         }
                         Divider()
-                        Button("cURL 복사") { model.copyCurl(flow) }.disabled(flow.curlArguments == nil)
-                        Button("편집 후 재전송…") { requestDraft = RequestDraft(flow: flow) }.disabled(flow.curlArguments == nil)
-                        Button("재시도…") { retryFlow = flow }.disabled(flow.curlArguments == nil || !model.replayAvailable)
-                    } label: { Image(systemName: "ellipsis.circle").accessibilityLabel("호출 작업") }
+                        Button(L10n.text("Create Response Override…")) {
+                            editingResponseOverride = ResponseOverride(flow: flow)
+                        }
+                        .disabled(!model.canOverrideResponse(flow.host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
+                                  || ResponseOverride(flow: flow) == nil)
+                        Button(L10n.text("Copy as cURL")) { model.copyCurl(flow) }.disabled(flow.curlArguments == nil)
+                        Button(L10n.text("Edit and Resend…")) { requestDraft = RequestDraft(flow: flow) }.disabled(flow.curlArguments == nil)
+                        Button(L10n.text("Retry…")) { retryFlow = flow }.disabled(flow.curlArguments == nil || !model.replayAvailable)
+                    } label: { Image(systemName: "ellipsis.circle").accessibilityLabel(L10n.text("Request Actions")) }
                     .menuStyle(.borderlessButton)
                 }.width(min: 45, ideal: 55).customizationID("actions")
-            }.overlay {
-                if model.filtered.isEmpty {
+            }
+            .background {
+                FlowTableFollow(target: followTarget)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .overlay {
+                if visibleRows.isEmpty {
                     panelEmptyState(
-                        "필터와 일치하는 호출이 없습니다",
+                        model.showsOverriddenCalls ? L10n.text("No Overridden Requests to Show") : L10n.text("No Matching Requests"),
                         icon: "line.3.horizontal.decrease.circle",
-                        description: "검색어나 필터를 변경해 보세요."
+                        description: model.showsOverriddenCalls
+                            ? L10n.text("Send a new request that matches a rule or change the search.")
+                            : L10n.text("Try changing the search or filters.")
                     ) {
-                        Button("필터 초기화", action: resetFilters)
+                        Button(L10n.text("Reset Filters"), action: resetFilters)
                     }
                 }
             }
@@ -570,23 +696,23 @@ struct MainView: View {
                 let device = try await SimulatorBrowser.open(url)
                 guard let host = url?.host, capturesTarget else {
                     model.status = needsRoute && url == nil
-                        ? "\(device) 열림 · Hosts 테스트 페이지를 열려면 시뮬레이터 프록시를 켜세요."
-                        : "\(device) 시뮬레이터 열림"
+                        ? L10n.text("Opened {0} · Turn on Simulator Proxy to open the Hosts test page.", device)
+                        : L10n.text("Opened the {0} Simulator.", device)
                     return
                 }
-                model.status = "\(device) Safari · \(host) 요청 기다리는 중"
+                model.status = L10n.text("{0} Safari · Waiting for a request to {1}", device, host)
                 if let flow = await model.waitForSimulatorFlow(host: host, since: timestamp) {
                     model.selectDomain(host.lowercased())
                     model.selection = flow.id
                     if flow.method == "TLS" {
-                        model.status = "TLS 연결 감지 · \(host) · 시뮬레이터의 캡처 CA 신뢰를 확인하세요."
+                        model.status = L10n.text("TLS detected · {0} · Check capture CA trust in the Simulator.", host)
                     } else if flow.status == 0 {
-                        model.status = "요청 캡처됨 · \(host) · 서버 연결 오류"
+                        model.status = L10n.text("Request captured · {0} · Server connection failed", host)
                     } else {
-                        model.status = "요청 캡처됨 · \(host) · HTTP \(flow.status)"
+                        model.status = L10n.text("Request captured · {0} · HTTP {1}", host, flow.status)
                     }
                 } else {
-                    model.status = "캡처 미확인 · \(host) · Safari에서 새로고침하고 프록시 예외 설정을 확인하세요."
+                    model.status = L10n.text("No capture confirmed · {0} · Reload in Safari and check proxy exceptions.", host)
                 }
             } catch {
                 model.alert = error.localizedDescription
@@ -600,16 +726,19 @@ struct MainView: View {
                 HStack {
                     Label(flow.method, systemImage: "arrow.up.arrow.down").font(.headline)
                     Spacer()
-                    Text(flow.status == 0 ? "연결 실패" : "HTTP \(flow.status)").font(.headline)
+                    if flow.responseOverrideID != nil {
+                        Text(L10n.text("Overridden Response")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(flow.status == 0 ? L10n.text("Connection Failed") : "HTTP \(flow.status)").font(.headline)
                 }
                 Text(flow.url).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 HStack {
                     Text("\(String(format: "%.1f", flow.durationMs)) ms")
                     Text("· \(flow.size) bytes")
                 }.font(.caption).foregroundStyle(.secondary)
-                Picker("상세", selection: $detailTab) {
-                    Text("요청").tag("Request")
-                    Text("응답").tag("Response")
+                Picker(L10n.text("Details"), selection: $detailTab) {
+                    Text(L10n.text("Request")).tag("Request")
+                    Text(L10n.text("Response")).tag("Response")
                 }.pickerStyle(.segmented)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
@@ -617,15 +746,15 @@ struct MainView: View {
                         let isRequest = detailTab == "Request" && flow.method != "TLS"
                         let headers = isRequest ? flow.requestHeaders : flow.responseHeaders
                         HStack {
-                            Text(flow.method == "TLS" ? "TLS 진단 데이터" : "본문").font(.headline)
+                            Text(flow.method == "TLS" ? L10n.text("TLS Diagnostics") : L10n.text("Body")).font(.headline)
                             Spacer()
-                            Picker("본문 표시", selection: $prettyBody) {
+                            Picker(L10n.text("Body View"), selection: $prettyBody) {
                                 Text("Raw").tag(false)
                                 Text("Pretty").tag(true)
                             }.pickerStyle(.segmented).labelsHidden().frame(width: 132)
                         }
                         if isRequest ? flow.requestBodyTruncated : flow.responseBodyTruncated {
-                            Label("본문은 64 KiB까지만 표시·내보냅니다.", systemImage: "scissors").font(.caption)
+                            Label(L10n.text("Display and export are limited to the first 64 KiB of the body."), systemImage: "scissors").font(.caption)
                         }
                         let unavailable = isRequest ? flow.requestBodyUnavailable : flow.responseBodyUnavailable
                         let body = isRequest ? flow.requestBody : flow.responseBody
@@ -638,7 +767,7 @@ struct MainView: View {
                         }
                         Divider()
                         if !isRequest && (!flow.cacheEvidence.isEmpty || flow.cacheAge != nil) {
-                            Text("CDN 캐시").font(.headline)
+                            Text(L10n.text("CDN Cache")).font(.headline)
                             ForEach(Array(flow.cacheEvidence.enumerated()), id: \.offset) { _, evidence in
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(evidence.provider + " · " + evidence.status).font(.caption.weight(.semibold))
@@ -651,7 +780,7 @@ struct MainView: View {
                             }
                             Divider()
                         }
-                        Text("헤더").font(.headline)
+                        Text(L10n.text("Headers")).font(.headline)
                         Text(headers.filter { $0.count == 2 }.map { "\($0[0]): \($0[1])" }.joined(separator: "\n"))
                             .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -659,27 +788,28 @@ struct MainView: View {
             }.padding(16)
         } else {
             panelEmptyState(
-                "호출 상세",
+                L10n.text("Request Details"),
                 icon: "sidebar.right",
-                description: "목록에서 호출을 선택하면 요청·응답 헤더와 본문을 확인할 수 있습니다."
+                description: L10n.text("Select a request to inspect its headers and body.")
             ) {}
         }
     }
     private func bodyPlaceholder(_ flow: CapturedFlow, isRequest: Bool, unavailable: Bool) -> String {
-        if flow.method == "TLS" { return "복호화된 HTTP 메시지를 수집하지 못했습니다." }
-        if !isRequest && flow.status == 304 { return "HTTP 304 응답에는 본문이 없습니다. 브라우저가 캐시된 본문을 사용합니다." }
+        if flow.method == "TLS" { return L10n.text("No decrypted HTTP message was captured.") }
+        if !isRequest && flow.status == 304 { return L10n.text("HTTP 304 has no response body. The browser uses its cached copy.") }
         if !isRequest && (flow.method == "HEAD" || [204, 205].contains(flow.status)) {
-            return "이 HTTP 응답에는 본문이 없습니다."
+            return L10n.text("This HTTP response has no body.")
         }
         if unavailable {
-            return isRequest ? "요청 본문이 수집되지 않았습니다." : "응답 본문이 수집되지 않았습니다. 연결 오류나 스트리밍 여부를 확인하세요."
+            return isRequest ? L10n.text("The request body was not captured.") : L10n.text("The response body was not captured. Check for connection errors or streaming.")
         }
-        return isRequest ? "요청 본문이 없습니다. 서버가 보낸 데이터는 응답 탭에서 확인할 수 있습니다." : "응답 본문이 비어 있습니다."
+        return isRequest ? L10n.text("This request has no body. View data from the server in the Response tab.") : L10n.text("The response body is empty.")
     }
 
 }
 
 struct EngineSettings: View {
+    @ObservedObject var updates: AppUpdates
     @ObservedObject var model: AppModel
     @State private var connecting = false
     @State private var connectionMessage: String?
@@ -689,29 +819,37 @@ struct EngineSettings: View {
 
     var body: some View {
         Form {
-            Section("실행 엔진") {
+            Section(L10n.text("App Updates")) {
+                Button(L10n.text("Check for Updates…")) { Task { await updates.check() } }
+                    .disabled(updates.busy)
+                if updates.readyInstaller != nil {
+                    Button(L10n.text("Open Downloaded DMG")) { updates.openInstaller() }
+                }
+                if !updates.status.isEmpty { Text(updates.status).font(.callout) }
+            }
+            Section(L10n.text("Capture Engine")) {
                 HStack {
-                    TextField("mitmdump 경로", text: $model.enginePath)
-                    Button("선택…") {
+                    TextField(L10n.text("mitmdump Path"), text: $model.enginePath)
+                    Button(L10n.text("Choose…")) {
                         let p = NSOpenPanel(); p.canChooseDirectories = false
                         if p.runModal() == .OK { model.enginePath = p.url?.path ?? "" }
                     }
                 }
-                TextField("Python 3 경로", text: $model.pythonPath)
-                Stepper("프록시 포트: \(model.port)", value: $model.port, in: 1024...65535)
-                Text("mitmproxy 12.3.0으로 검증했습니다. 사용자 명령을 실행할 때 Python 3가 필요합니다. 시스템 프록시와 hosts는 이 버전에서 자동 변경하지 않습니다.")
+                TextField(L10n.text("Python 3 Path"), text: $model.pythonPath)
+                Stepper(L10n.text("Proxy Port: {0}", model.port), value: $model.port, in: 1024...65535)
+                Text(L10n.text("Verified with mitmproxy 12.3.0. Python 3 is needed for custom commands."))
                     .font(.caption).foregroundStyle(.secondary)
             }.disabled(model.capturing)
-            Section("업스트림 TLS") {
-                LabeledContent("추가 CA 파일") {
-                    Text(model.upstreamCAPath ?? "기본 공개 CA 사용")
+            Section(L10n.text("Upstream TLS")) {
+                LabeledContent(L10n.text("Additional CA File")) {
+                    Text(model.upstreamCAPath ?? L10n.text("Use Default Public CAs"))
                         .lineLimit(2)
                         .textSelection(.enabled)
                 }
                 HStack {
-                    Button("PEM 파일 선택…") { chooseUpstreamCA() }
+                    Button(L10n.text("Choose PEM File…")) { chooseUpstreamCA() }
                     if model.upstreamCAPath != nil {
-                        Button("제거") {
+                        Button(L10n.text("Remove")) {
                             model.upstreamCAPath = nil
                             upstreamCAError = nil
                         }
@@ -720,15 +858,15 @@ struct EngineSettings: View {
                 if let upstreamCAError {
                     Text(upstreamCAError).foregroundStyle(.red)
                 }
-                Text("mkcert 루트 CA 같은 PEM 인증서를 기본 공개 CA 목록에 추가합니다. 다음 캡처 시작부터 적용됩니다.")
+                Text(L10n.text("Adds a PEM certificate, such as a local mkcert root CA, to the default public CAs. Takes effect on the next capture."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("MCP 연결") {
-                Toggle("로컬 MCP 연결 허용", isOn: $model.mcpEnabled)
+            Section(L10n.text("MCP Connection")) {
+                Toggle(L10n.text("Allow Local MCP Connections"), isOn: $model.mcpEnabled)
                 Text(model.mcpStatus).font(.callout)
-                Text("호출 검색·상세·출력과 화면 필터 변경을 제공합니다. Shell 실행·관리자 작업은 제공하지 않습니다.")
+                Text(L10n.text("Search, inspect and export requests, change view filters, and manage local response overrides."))
                     .font(.caption).foregroundStyle(.secondary)
-                TextField("연결 프롬프트", text: $assistantPrompt, axis: .vertical)
+                TextField(L10n.text("Connection Prompt"), text: $assistantPrompt, axis: .vertical)
                     .lineLimit(2...4)
                     .disabled(connecting)
                 HStack {
@@ -737,7 +875,7 @@ struct EngineSettings: View {
                 }
                 .disabled(connecting || !model.mcpEnabled || assistantPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if let connectionMessage { Text(connectionMessage).font(.callout) }
-                Text("두 MCP 서버의 응답을 확인한 뒤 Desktop에는 프롬프트 초안을, CLI에는 시작 프롬프트를 전달합니다.")
+                Text(L10n.text("TrafficLab verifies both MCP servers before handing off the prompt. Claude Desktop reopens when it needs to load new MCP settings."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.formStyle(.grouped).padding(12)
@@ -745,8 +883,8 @@ struct EngineSettings: View {
 
     private func chooseUpstreamCA() {
         let panel = NSOpenPanel()
-        panel.title = "업스트림 CA 파일 선택"
-        panel.prompt = "CA 추가"
+        panel.title = L10n.text("Choose Upstream CA File")
+        panel.prompt = L10n.text("Add CA")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -764,8 +902,8 @@ struct EngineSettings: View {
 
     private func assistantMenu(_ client: AssistantClient, icon: String) -> some View {
         Menu {
-            Button("Desktop 연결") { connect(AssistantConnectionIntent(client: client, destination: .desktop, prompt: assistantPrompt)) }
-            Button(client == .claude ? "Claude Code 연결" : "Codex CLI 연결") {
+            Button(L10n.text("Connect Desktop")) { connect(AssistantConnectionIntent(client: client, destination: .desktop, prompt: assistantPrompt)) }
+            Button(client == .claude ? L10n.text("Connect Claude Code") : L10n.text("Connect Codex CLI")) {
                 connect(AssistantConnectionIntent(client: client, destination: .cli, prompt: assistantPrompt))
             }
         } label: {
@@ -775,10 +913,10 @@ struct EngineSettings: View {
 
     private func connect(_ intent: AssistantConnectionIntent) {
         connecting = true
-        connectionMessage = "연결 등록 중…"
+        connectionMessage = L10n.text("Registering MCP connection…")
         Task {
             defer { connecting = false }
-            do { connectionMessage = try await intent.perform(using: model) }
+            do { connectionMessage = try await intent.perform(using: model) { connectionMessage = $0 } }
             catch { connectionMessage = error.localizedDescription }
         }
     }
@@ -792,14 +930,14 @@ private struct BreakpointControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label(request.phase == "response" ? "응답 일시정지" : "요청 일시정지", systemImage: "pause.circle")
+                Label(request.phase == "response" ? L10n.text("Pause Response") : L10n.text("Pause Request"), systemImage: "pause.circle")
                 Text(request.url).lineLimit(1)
                 Spacer()
                 if let original = request.editableBody, editedBody == nil {
-                    Button("본문 편집") { editedBody = original }
+                    Button(L10n.text("Edit Body")) { editedBody = original }
                 }
-                Button("중단") { model.decide(request, forward: false) }
-                Button(editedBody == nil ? "계속" : "적용 후 계속") {
+                Button(L10n.text("Abort")) { model.decide(request, forward: false) }
+                Button(editedBody == nil ? L10n.text("Continue") : L10n.text("Apply and Continue")) {
                     model.decide(request, forward: true, body: editedBody)
                 }.buttonStyle(.borderedProminent)
             }
@@ -807,7 +945,7 @@ private struct BreakpointControls: View {
                 TextEditor(text: Binding(get: { editedBody ?? "" }, set: { editedBody = $0 }))
                     .font(.system(.body, design: .monospaced))
                     .frame(height: 96)
-                    .accessibilityLabel("일시정지된 메시지 본문")
+                    .accessibilityLabel(L10n.text("Paused Message Body"))
             }
         }.padding(12).background(.quaternary)
     }

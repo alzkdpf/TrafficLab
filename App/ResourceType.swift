@@ -3,7 +3,7 @@ import Foundation
 extension CapturedFlow {
     var resourceType: String {
         if method == "TLS" { return "TLS" }
-        if status == 0 { return "연결 실패" }
+        if status == 0 { return L10n.text("Connection Failed") }
         let mime = responseHeaders.first {
             $0.count == 2 && $0[0].caseInsensitiveCompare("Content-Type") == .orderedSame
         }?[1].split(separator: ";", maxSplits: 1).first?
@@ -19,7 +19,7 @@ extension CapturedFlow {
         case "application/json": return "JSON"
         case "text/xml", "application/xml": return "XML"
         case "application/pdf": return "PDF"
-        case "text/plain": return "텍스트"
+        case "text/plain": return L10n.text("Text")
         case "text/csv": return "CSV"
         case "text/event-stream": return "SSE"
         case "application/wasm": return "WASM"
@@ -34,10 +34,10 @@ extension CapturedFlow {
                  "json", "xml", "pdf", "woff", "woff2", "ttf", "mp4", "webm", "mp3", "txt":
                 return ext.uppercased()
             default:
-                if status == 204 || status == 205 || status == 304 || method == "HEAD" { return "본문 없음" }
-                if mime != nil || responseBody.hasPrefix("[Binary content:") { return "바이너리" }
-                if !responseBody.isEmpty { return "텍스트" }
-                return "미지정"
+                if status == 204 || status == 205 || status == 304 || method == "HEAD" { return L10n.text("No Body") }
+                if mime != nil || responseBody.hasPrefix("[Binary content:") { return L10n.text("Binary") }
+                if !responseBody.isEmpty { return L10n.text("Text") }
+                return L10n.text("Unspecified")
             }
         case let value?:
             if value.hasSuffix("+json") { return "JSON" }
@@ -45,9 +45,9 @@ extension CapturedFlow {
             if value.hasPrefix("image/") || value.hasPrefix("font/") {
                 return String(value.split(separator: "/").last ?? "").uppercased()
             }
-            if value.hasPrefix("video/") { return "동영상" }
-            if value.hasPrefix("audio/") { return "오디오" }
-            if value.hasPrefix("text/") { return "텍스트 · " + String(value.dropFirst(5)) }
+            if value.hasPrefix("video/") { return L10n.text("Video") }
+            if value.hasPrefix("audio/") { return L10n.text("Audio") }
+            if value.hasPrefix("text/") { return L10n.text("Text · ") + String(value.dropFirst(5)) }
             return value
         }
     }

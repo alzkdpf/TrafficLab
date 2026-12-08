@@ -28,9 +28,12 @@ Chrome 도구에는 Node.js 및 npx가 필요합니다. 최초 실행에서 npx�
 | `traffic_search` | query, method, status, limit(1–200), offset으로 메타데이터 검색 |
 | `traffic_inspect` | id로 요청·응답 헤더·64 KiB 제한 본문 조회 |
 | `traffic_export` | query, method, status, format(json/har/csv), limit으로 텍스트 반환. 파일 쓰기 없음 |
+| `response_overrides_list` | 로컬 응답 변조 규칙의 ID·대상·정규식·상태·활성 여부 조회 |
+| `response_override_create` | 캡처한 flow_id를 기준으로 로컬 개발용 대체 응답 등록. 상태·본문·Content-Type 및 선택 정규식 지원 |
+| `response_override_set_enabled` | rule_id와 enabled로 기존 규칙 켜기·끄기 |
 | `traffic_set_filter` | query, method, status를 앱 화면에 반영. 트래픽 자체를 변경하지 않음 |
 
-method는 All/GET/POST/PUT/PATCH/DELETE/OPTIONS/HEAD, status는 All/Errors/2xx/3xx를 지원합니다. export는 최대 200건·응답 크기 제한을 적용합니다. 전체 메모리 호출 중 검색 조건을 적용하며 현재 UI 선택과 독립적입니다. 화면을 변경하려면 `traffic_set_filter`를 명시적으로 사용합니다.
+method는 All/GET/POST/PUT/PATCH/DELETE/OPTIONS/HEAD, status는 All, Errors, 1xx–5xx, 개별 상태 코드 및 연결 실패(0)를 지원합니다. export는 최대 200건·응답 크기 제한을 적용합니다. 전체 메모리 호출 중 검색 조건을 적용하며 현재 UI 선택과 독립적입니다. 화면을 변경하려면 `traffic_set_filter`를 명시적으로 사용합니다.
 
 사용 예:
 

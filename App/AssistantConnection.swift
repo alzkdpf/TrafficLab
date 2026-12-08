@@ -1,14 +1,37 @@
 import AppKit
+import CFNetwork
 import Foundation
 
 enum AssistantClient: String {
-    static let defaultPrompt = "Verify my TrafficLab MCP connection. Use TrafficLab app_status and Chrome DevTools list_pages. Report which tools are connected."
+    static let defaultPrompt = "Check the TrafficLab connection and report which tools respond."
+
+    static func connectionPrompt(_ prompt: String) -> String {
+        """
+        The local MCP servers registered for this session are trafficlab and trafficlab-chrome.
+        For a connection check, call trafficlab's app_status and trafficlab-chrome's list_pages.
+        If a tool is missing or fails, report its server and tool name. Do not substitute another browser tool.
+
+        \(prompt)
+        """
+    }
 
     case claude = "Claude"
     case codex = "Codex"
 
     var bundleID: String {
         self == .claude ? "com.anthropic.claudefordesktop" : "com.openai.codex"
+    }
+
+    static func embeddedCodex(in app: URL) -> URL? {
+        ["Contents/Resources/codex-cli/bin/codex", "Contents/Resources/codex"]
+            .map { app.appendingPathComponent($0) }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    static func codexDesktop(in applications: [URL]) -> URL? {
+        let matching = applications.filter { Bundle(url: $0)?.bundleIdentifier == Self.codex.bundleID }
+        return matching.first { embeddedCodex(in: $0) != nil }
+            ?? matching.first { $0.lastPathComponent == "Codex.app" }
     }
 
     func desktopURL(prompt: String, projectPath: String?) -> URL? {
@@ -34,12 +57,32 @@ enum AssistantClient: String {
 }
 
 extension AppModel {
-    func connectAssistant(_ client: AssistantClient, desktop: Bool, prompt: String) async throws -> String {
+    func connectAssistant(
+        _ client: AssistantClient, desktop: Bool, prompt: String,
+        progress: (String) -> Void = { _ in }
+    ) async throws -> String {
+        guard mcpEnabled else { throw connectionError(L10n.text("Turn on Allow Local MCP Connections.")) }
+        startMCP()
+        guard mcpIsListening else { throw connectionError(mcpStatus) }
         let workspace = NSWorkspace.shared
-        let app = workspace.urlForApplication(withBundleIdentifier: client.bundleID)
-        if desktop && app == nil { throw connectionError("\(client.rawValue) Desktop을 찾을 수 없습니다.") }
+        let app: URL?
+        if client == .codex {
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: client.bundleID).compactMap(\.bundleURL)
+            let standard = FileManager.default.urls(for: .applicationDirectory, in: [.userDomainMask, .localDomainMask])
+                .flatMap { directory in ["ChatGPT.app", "Codex.app"].map { directory.appendingPathComponent($0) } }
+            app = AssistantClient.codexDesktop(in: running + standard + workspace.urlsForApplications(withBundleIdentifier: client.bundleID))
+        } else {
+            app = workspace.urlForApplication(withBundleIdentifier: client.bundleID)
+        }
+        if desktop && app == nil { throw connectionError(L10n.text("Could not find {0} Desktop.", client.rawValue)) }
+        let embeddedCodex = app.flatMap { AssistantClient.embeddedCodex(in: $0) }
+        let standaloneCodex = executable("codex")
+        let codexCLI = desktop ? embeddedCodex ?? standaloneCodex : standaloneCodex ?? embeddedCodex
+        if client == .codex && codexCLI == nil {
+            throw connectionError(L10n.text("Could not find the Codex executable. Check your Codex Desktop or CLI installation."))
+        }
         guard let npx = executable("npx") else {
-            throw connectionError("Chrome DevTools MCP에 필요한 Node.js와 npx를 찾을 수 없습니다.")
+            throw connectionError(L10n.text("Chrome DevTools MCP requires Node.js and npx."))
         }
         let servers = [
             "trafficlab": [pythonPath, resource("mcp_server.py").path, "--socket", socketPath],
@@ -51,41 +94,64 @@ extension AppModel {
         let config = directory.appendingPathComponent("mcp.json")
 
         try writeMCPConfig(servers, to: config)
-        status = "TrafficLab·Chrome DevTools MCP 응답 확인 중"
-        if !(await captureChromeIsReady()) {
+        let configuration = URLSessionConfiguration.ephemeral
+        // DevTools is bound to loopback. A capture or system proxy must not receive its probe.
+        configuration.connectionProxyDictionary = [
+            kCFNetworkProxiesHTTPEnable as String: 0,
+            kCFNetworkProxiesHTTPSEnable as String: 0,
+            kCFNetworkProxiesSOCKSEnable as String: 0,
+            kCFNetworkProxiesProxyAutoConfigEnable as String: 0,
+            kCFNetworkProxiesProxyAutoDiscoveryEnable as String: 0,
+        ]
+        let loopback = URLSession(configuration: configuration)
+        defer { loopback.invalidateAndCancel() }
+        progress(L10n.text("Connecting to Capture Chrome…"))
+        if !(await captureChromeIsReady(using: loopback)) {
             guard await prepareProxyCapture() else {
-                throw connectionError("Chrome을 연결하려면 HTTP 프록시 캡처를 시작하세요.")
+                throw connectionError(L10n.text("Start an HTTP proxy capture to connect Chrome."))
             }
             openCaptureBrowser()
-            for _ in 0..<30 {
-                if await captureChromeIsReady() { break }
+            let clock = ContinuousClock()
+            let deadline = clock.now + .seconds(20)
+            while !(await captureChromeIsReady(using: loopback)) {
+                guard clock.now < deadline else {
+                    throw connectionError(L10n.text("Could not connect to DevTools in Capture Chrome."))
+                }
                 try await Task.sleep(for: .milliseconds(250))
             }
-            guard await captureChromeIsReady() else {
-                throw connectionError("캡처용 Chrome의 DevTools 연결을 찾지 못했습니다.")
-            }
         }
+        progress(L10n.text("Checking TrafficLab and Chrome DevTools MCP…"))
         let check = try await runProcess(URL(fileURLWithPath: pythonPath),
                                          arguments: [resource("mcp_pair_check.py").path, config.path])
         guard check.code == 0 else {
-            throw connectionError("MCP 응답 확인 실패 · " + check.output.trimmingCharacters(in: .whitespacesAndNewlines))
+            throw connectionError(L10n.text("MCP check failed · ") + check.output.trimmingCharacters(in: .whitespacesAndNewlines))
         }
 
-        if client == .codex {
-            let embedded = app?.appendingPathComponent("Contents/Resources/codex")
-            guard let cli = (desktop ? embedded : executable("codex")) ?? embedded,
-                  FileManager.default.isExecutableFile(atPath: cli.path) else {
-                throw connectionError("Codex CLI를 찾을 수 없습니다.")
-            }
+        let prompt = AssistantClient.connectionPrompt(prompt)
+        if let cli = codexCLI, client == .codex {
+            progress(L10n.text("Registering and verifying Codex MCP servers…"))
             for name in servers.keys.sorted() {
                 guard let launch = servers[name] else { continue }
                 let result = try await runProcess(cli, arguments: ["mcp", "add", name, "--"] + launch)
                 guard result.code == 0 else {
-                    throw connectionError("Codex MCP 등록 실패 · \(name) (종료 코드 \(result.code))")
+                    throw connectionError(L10n.text("Codex MCP registration failed · {0} (exit code {1})", name, result.code))
+                }
+                let verification = try await runProcess(cli, arguments: ["mcp", "get", name, "--json"])
+                guard verification.code == 0,
+                      let configuration = try? JSONDecoder().decode(CodexMCPRegistration.self, from: Data(verification.output.utf8)),
+                      configuration.enabled,
+                      configuration.transport.command == launch[0],
+                      configuration.transport.args == Array(launch.dropFirst()) else {
+                    throw connectionError(L10n.text("Could not verify Codex MCP registration · {0}", name))
                 }
             }
             if let app, desktop {
-                try await openAssistantDraft(client, app: app, prompt: prompt)
+                progress(L10n.text("Opening Codex Desktop…"))
+                do {
+                    try await openAssistantDraft(client, app: app, prompt: prompt)
+                } catch {
+                    throw connectionError(L10n.text("Codex MCP servers were registered, but macOS could not open the prompt: {0}", error.localizedDescription))
+                }
             } else {
                 try openTerminal([cli.path, "--", prompt], in: directory, client: client)
             }
@@ -93,23 +159,49 @@ extension AppModel {
             let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("Claude/claude_desktop_config.json")
             try writeMCPConfig(servers, to: url)
+            try await reloadClaudeIfNeeded(config: url)
             try await openAssistantDraft(client, app: app, prompt: prompt)
         } else {
-            guard let cli = executable("claude") else { throw connectionError("Claude Code CLI를 찾을 수 없습니다.") }
+            guard let cli = executable("claude") else { throw connectionError(L10n.text("Could not find the Claude Code CLI.")) }
             try openTerminal([cli.path, "--mcp-config", config.path, "--", prompt], in: directory, client: client)
         }
 
         return desktop
-            ? "MCP 2개 응답 확인 · \(client.rawValue) 프롬프트 열림. 도구가 표시되지 않으면 Desktop을 재시작하세요."
-            : "MCP 2개 응답 확인 · \(client.rawValue) CLI에 프롬프트 전달"
+            ? L10n.text("Both MCP servers responded · Opened the {0} prompt draft", client.rawValue)
+            : L10n.text("Both MCP servers responded · Passed the prompt to the {0} CLI", client.rawValue)
+    }
+
+    private func reloadClaudeIfNeeded(config: URL) async throws {
+        let modified = try config.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: AssistantClient.claude.bundleID)
+        let stale = running.filter { application in
+            guard let launched = application.launchDate, let modified else { return true }
+            return launched < modified
+        }
+        guard !stale.isEmpty else { return }
+
+        status = L10n.text("Loading the new MCP settings in Claude Desktop…")
+        for application in stale where !application.terminate() {
+            throw connectionError(L10n.text("Could not quit Claude Desktop. Save your work and try connecting again."))
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(15)
+        while stale.contains(where: { !$0.isTerminated }) {
+            guard clock.now < deadline else {
+                throw connectionError(L10n.text("Claude Desktop is still running. Quit Claude and connect again."))
+            }
+            try await Task.sleep(for: .milliseconds(150))
+        }
     }
 
     private func openAssistantDraft(_ client: AssistantClient, app: URL, prompt: String) async throws {
         guard let url = client.desktopURL(prompt: prompt, projectPath: project?.directory) else {
-            throw connectionError("프롬프트 링크를 만들 수 없습니다.")
+            throw connectionError(L10n.text("Could not create the prompt link."))
         }
         let workspace = NSWorkspace.shared
-        if NSRunningApplication.runningApplications(withBundleIdentifier: client.bundleID).isEmpty {
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: client.bundleID)
+        let target = app.resolvingSymlinksInPath().standardizedFileURL
+        if !running.contains(where: { $0.bundleURL?.resolvingSymlinksInPath().standardizedFileURL == target }) {
             _ = try await workspace.openApplication(at: app, configuration: .init())
         }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -120,25 +212,29 @@ extension AppModel {
         }
     }
 
-    private func captureChromeIsReady() async -> Bool {
+    private func captureChromeIsReady(using session: URLSession) async -> Bool {
         let file = captureChromeProfile.appendingPathComponent("DevToolsActivePort")
         guard let lines = (try? String(contentsOf: file, encoding: .utf8))?.split(whereSeparator: \.isNewline),
               lines.count >= 2, let port = UInt16(lines[0]), port != 0,
               let probe = URL(string: "http://127.0.0.1:\(port)/json/version") else { return false }
         var request = URLRequest(url: probe, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, _) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200, response.url == probe,
               let info = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let endpoint = info["webSocketDebuggerUrl"] as? String,
               URL(string: endpoint)?.path == String(lines[1]) else { return false }
         return true
     }
 
-    private func executable(_ name: String) -> URL? {
+    private var executablePaths: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let paths = ["\(home)/.local/bin", "\(home)/.volta/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        return ["\(home)/.local/bin", "\(home)/.volta/bin", "/opt/homebrew/bin", "/usr/local/bin"]
             + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-        return paths.map { URL(fileURLWithPath: $0).appendingPathComponent(name) }.first {
+    }
+
+    private func executable(_ name: String) -> URL? {
+        executablePaths.map { URL(fileURLWithPath: $0).appendingPathComponent(name) }.first {
             FileManager.default.isExecutableFile(atPath: $0.path)
         }
     }
@@ -148,14 +244,20 @@ extension AppModel {
         if FileManager.default.fileExists(atPath: url.path) {
             guard let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any],
                   saved["mcpServers"] == nil || saved["mcpServers"] is [String: Any] else {
-                throw connectionError("기존 MCP 설정의 JSON 구조를 확인하세요.")
+                throw connectionError(L10n.text("Check the JSON structure of the existing MCP settings."))
             }
             config = saved
         }
         var existing = config["mcpServers"] as? [String: Any] ?? [:]
+        var changed = false
         for (name, launch) in servers {
-            existing[name] = ["command": launch[0], "args": Array(launch.dropFirst())]
+            let entry = existing[name] as? [String: Any]
+            let args = Array(launch.dropFirst())
+            if entry?["command"] as? String == launch[0], entry?["args"] as? [String] == args { continue }
+            existing[name] = ["command": launch[0], "args": args]
+            changed = true
         }
+        guard changed else { return }
         config["mcpServers"] = existing
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .sortedKeys]).write(to: url, options: .atomic)
@@ -171,16 +273,20 @@ extension AppModel {
         let url = directory.appendingPathComponent("Connect \(client.rawValue).command")
         try Data(script.utf8).write(to: url, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
-        guard NSWorkspace.shared.open(url) else { throw connectionError("터미널을 열 수 없습니다.") }
+        guard NSWorkspace.shared.open(url) else { throw connectionError(L10n.text("Could not open Terminal.")) }
     }
 
     private func runProcess(_ executable: URL, arguments: [String]) async throws -> (code: Int32, output: String) {
-        try await withCheckedThrowingContinuation { continuation in
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = ([executable.deletingLastPathComponent().path] + executablePaths + ["/usr/bin", "/bin"])
+            .joined(separator: ":")
+        return try await withCheckedThrowingContinuation { [environment] continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
                 let output = Pipe()
                 process.executableURL = executable
                 process.arguments = arguments
+                process.environment = environment
                 process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
                 process.standardOutput = output
                 process.standardError = FileHandle.nullDevice
@@ -215,7 +321,17 @@ struct AssistantConnectionIntent {
     let prompt: String
 
     @MainActor
-    func perform(using model: AppModel) async throws -> String {
-        try await model.connectAssistant(client, desktop: destination == .desktop, prompt: prompt)
+    func perform(using model: AppModel, progress: (String) -> Void) async throws -> String {
+        try await model.connectAssistant(client, desktop: destination == .desktop, prompt: prompt, progress: progress)
     }
+}
+
+private struct CodexMCPRegistration: Decodable {
+    struct Transport: Decodable {
+        let command: String?
+        let args: [String]?
+    }
+
+    let enabled: Bool
+    let transport: Transport
 }

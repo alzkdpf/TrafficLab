@@ -77,17 +77,17 @@ enum SimulatorBrowser {
         guard let developer = candidates.first(where: {
             FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent("usr/bin/simctl").path)
         }) else {
-            throw failure("Xcode 전체 앱을 설치하고 실행한 뒤 iOS 시뮬레이터 런타임을 추가하세요.")
+            throw failure(L10n.text("Install and open the full Xcode app, then add an iOS Simulator runtime."))
         }
         guard let viewer = viewer(in: developer) else {
-            throw failure("선택한 Xcode에서 Device Hub 또는 Simulator를 찾을 수 없습니다. Xcode의 개발자 도구 구성을 확인하세요.")
+            throw failure(L10n.text("Could not find Device Hub or Simulator in the selected Xcode. Check Xcode’s developer tools."))
         }
         func simctl(_ arguments: [String]) async throws -> Data {
             try await run("/usr/bin/xcrun", ["simctl"] + arguments, developer: developer.path)
         }
         let list = try await simctl(["list", "devices", "available", "--json"])
         guard let device = try SimulatorDevice.preferred(from: list) else {
-            throw failure("사용 가능한 iOS 시뮬레이터가 없습니다. Xcode에서 iOS 런타임과 시뮬레이터 기기를 추가하세요.")
+            throw failure(L10n.text("No iOS Simulator is available. Add an iOS runtime and device in Xcode."))
         }
         if device.state == "Shutdown" {
             _ = try await simctl(["boot", device.udid])
@@ -124,7 +124,7 @@ enum SimulatorBrowser {
                     process.waitUntilExit()
                     timeout.cancel()
                     guard process.terminationStatus == 0 else {
-                        throw failure("시뮬레이터 명령이 실패했습니다. Xcode의 초기 설정과 iOS 기기의 부팅 상태를 확인하세요.")
+                        throw failure(L10n.text("The Simulator command failed. Check Xcode setup and whether the iOS device has booted."))
                     }
                     continuation.resume(returning: data)
                 } catch {

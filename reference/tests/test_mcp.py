@@ -29,7 +29,7 @@ class MCPTests(unittest.TestCase):
         self.assertEqual(self.request("tools/list")["error"]["code"], -32002)
         self.ready()
         result = self.request("tools/list")["result"]["tools"]
-        self.assertEqual(len(result), 6)
+        self.assertEqual(len(result), 9)
         self.assertNotIn("project_run", [t["name"] for t in result])
 
     def test_protocol_and_notifications(self):
@@ -86,7 +86,7 @@ class MCPTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         lines = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertEqual([line["id"] for line in lines], [1, 2])
-        self.assertEqual(len(lines[1]["result"]["tools"]), 6)
+        self.assertEqual(len(lines[1]["result"]["tools"]), 9)
 
     def test_invalid_json_does_not_crash_stdio(self):
         result = subprocess.run([sys.executable, str(SCRIPT)], input="not-json\n", text=True,

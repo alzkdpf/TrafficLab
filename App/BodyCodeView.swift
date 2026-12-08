@@ -23,18 +23,18 @@ struct BodyCodeView: View {
                 Spacer()
                 if isHTML {
                     Button(action: openHTMLPreview) {
-                        Label("브라우저에서 열기", systemImage: "arrow.up.right.square")
+                        Label(L10n.text("Open in Browser"), systemImage: "arrow.up.right.square")
                     }
-                    .help("기본 브라우저에서 로컬 HTML 미리보기를 엽니다. 스크립트와 외부 리소스는 차단됩니다.")
+                    .help(L10n.text("Open a local HTML preview in your default browser. Scripts and external resources are blocked."))
                 }
                 Button {
                     let clipboard = NSPasteboard.general
                     clipboard.clearContents()
                     copied = clipboard.setString(json == nil ? displayed : CapturedFlow.displayBody(bodyText, pretty: true), forType: .string)
                 } label: {
-                    Label(copied ? "복사됨" : "본문 복사", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? L10n.text("Copied") : L10n.text("Copy Body"), systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
-                .help(pretty ? "전체 본문을 현재 형식으로 복사합니다." : "수집한 원문을 복사합니다.")
+                .help(pretty ? L10n.text("Copy the full body in the current format.") : L10n.text("Copy the captured source."))
             }
             if let json {
                 JSONCodeView(root: json)
@@ -58,8 +58,8 @@ struct BodyCodeView: View {
             }
         }
         .onChange(of: pretty) { _, _ in copied = false }
-        .alert("HTML 미리보기를 열 수 없습니다.", isPresented: $previewError) {
-            Button("확인", role: .cancel) {}
+        .alert(L10n.text("Could not open the HTML preview."), isPresented: $previewError) {
+            Button(L10n.text("OK"), role: .cancel) {}
         }
     }
 
@@ -138,8 +138,8 @@ private struct JSONCodeView: View {
         VStack(alignment: .leading, spacing: 8) {
             if root.isContainer && !root.children.isEmpty {
                 HStack(spacing: 8) {
-                    Button("모두 접기") { setAll(expanded: false) }
-                    Button("모두 펼치기") { setAll(expanded: true) }
+                    Button(L10n.text("Collapse All")) { setAll(expanded: false) }
+                    Button(L10n.text("Expand All")) { setAll(expanded: true) }
                 }.font(.caption)
             }
             ScrollView(.horizontal) {
@@ -229,14 +229,14 @@ private struct JSONCodeBranch: View {
                             .frame(width: 13, height: 16)
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel((node.key ?? (node.kind == .object ? "JSON 객체" : "JSON 배열")) + (expanded ? " 접기" : " 펼치기"))
-                    .accessibilityValue(expanded ? "펼쳐짐" : "접힘")
+                    .accessibilityLabel((node.key ?? (node.kind == .object ? L10n.text("JSON object") : L10n.text("JSON array"))) + (expanded ? L10n.text(", collapse") : L10n.text(", expand")))
+                    .accessibilityValue(expanded ? L10n.text("Expanded") : L10n.text("Collapsed"))
                 } else {
                     Color.clear.frame(width: 13, height: 1).accessibilityHidden(true)
                 }
                 token
                 if node.isContainer && !node.children.isEmpty && !expanded {
-                    Text("… \(node.children.count)개 " + node.close + trailingComma)
+                    Text(L10n.text("… {0} items ", node.children.count) + node.close + trailingComma)
                         .foregroundStyle(.secondary)
                 }
             }

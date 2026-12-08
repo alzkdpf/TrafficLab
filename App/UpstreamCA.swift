@@ -24,6 +24,6 @@ enum UpstreamCA {
 
     private static func failure() -> NSError {
         NSError(domain: "TrafficLab.UpstreamCA", code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "PEM 형식의 공개 CA 인증서 파일을 선택하세요. 개인키는 포함할 수 없습니다."])
+                userInfo: [NSLocalizedDescriptionKey: L10n.text("Choose a public CA certificate in PEM format. It cannot contain a private key.")])
     }
 }

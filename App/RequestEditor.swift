@@ -39,22 +39,22 @@ struct RequestEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("HTTP 요청 작성").font(.title2.weight(.semibold))
+            Text(L10n.text("Compose HTTP Request")).font(.title2.weight(.semibold))
             HStack {
-                TextField("메서드", text: $draft.method).frame(width: 88)
-                TextField("http:// 또는 https://", text: $draft.url).accessibilityLabel("요청 URL")
+                TextField(L10n.text("Method"), text: $draft.method).frame(width: 88)
+                TextField(L10n.text("http:// or https://"), text: $draft.url).accessibilityLabel(L10n.text("Request URL"))
             }
-            editor("헤더 · 한 줄에 이름과 값", text: $draft.headers)
-            editor("본문", text: $draft.body)
+            editor(L10n.text("Headers · One name and value per line"), text: $draft.headers)
+            editor(L10n.text("Body"), text: $draft.body)
             HStack {
                 if !model.replayAvailable {
-                    Label("전송하려면 캡처를 시작하세요.", systemImage: "info.circle").font(.caption)
+                    Label(L10n.text("Start capture to send this request."), systemImage: "info.circle").font(.caption)
                 } else if draft.arguments == nil {
-                    Text("메서드, URL, 헤더 형식을 확인하세요.").font(.caption)
+                    Text(L10n.text("Check the method, URL, and header format.")).font(.caption)
                 }
                 Spacer()
-                Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("전송") {
+                Button(L10n.text("Close")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L10n.text("Send")) {
                     guard let args = draft.arguments else { return }
                     model.sendRequest(args)
                     dismiss()

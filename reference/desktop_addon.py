@@ -12,6 +12,11 @@ from urllib.parse import urlsplit
 import certifi
 from mitmproxy import ctx, http
 
+try:
+    import regex
+except ImportError:
+    regex = None
+
 SENSITIVE = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
 BODY_LIMIT = 65536
 CAPTURE_DOMAINS = frozenset(filter(None, os.getenv("TRAFFICLAB_CAPTURE_DOMAINS", "").split(",")))
@@ -26,6 +31,81 @@ def in_capture_scope(host):
 
 HOST_ROUTES = json.loads(os.environ.get("TRAFFICLAB_HOST_ROUTES", "{}"))
 LOCAL_RULE = json.loads(os.environ.get("TRAFFICLAB_LOCAL_RULE", "null"))
+
+
+OVERRIDE_FILE = os.environ.get("TRAFFICLAB_RESPONSE_OVERRIDES")
+LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+_override_snapshot = None
+_override_rules = []
+
+
+def response_overrides():
+    global _override_snapshot, _override_rules
+    if not OVERRIDE_FILE:
+        return []
+    try:
+        stat = os.stat(OVERRIDE_FILE)
+    except OSError:
+        return []
+    snapshot = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+    if snapshot == _override_snapshot:
+        return _override_rules
+
+    _override_snapshot = snapshot
+    _override_rules = []
+    try:
+        with open(OVERRIDE_FILE, "rb") as source:
+            rules = json.loads(source.read(8 * 1024 * 1024 + 1))
+        if not isinstance(rules, list):
+            return []
+        if regex is None:
+            if any(isinstance(rule, dict) and rule.get("enabled") for rule in rules):
+                print("TLOVERRIDEERROR Response override rules require the bundled regex module.", flush=True)
+            return []
+        for rule in rules[:100]:
+            if not isinstance(rule, dict) or not rule.get("enabled"):
+                continue
+            try:
+                status = rule["status"]
+                profile = rule["contentType"]
+                payload = rule["body"].encode("utf-8")
+                if not isinstance(status, int) or not 200 <= status <= 599 or len(payload) > BODY_LIMIT:
+                    continue
+                if profile not in {"application/json", "text/html", "text/plain"} or len(rule["pattern"]) > 2048:
+                    continue
+                identifier = str(uuid.UUID(rule["id"]))
+                _override_rules.append((rule["host"], rule["method"], regex.compile(rule["pattern"]),
+                                        status, profile, payload, identifier))
+            except (KeyError, ValueError, TypeError, AttributeError, regex.error):
+                print("TLOVERRIDEERROR A response override rule has an invalid pattern or value.", flush=True)
+    except (OSError, ValueError):
+        print("TLOVERRIDEERROR Could not load response override rules.", flush=True)
+    return _override_rules
+
+
+def override_response(flow):
+    request = flow.request
+    host = request.host.lower().strip("[]")
+    route = HOST_ROUTES.get(host, {})
+    if ((host not in LOOPBACK and route.get("host") not in LOOPBACK)
+            or not in_capture_scope(host) or len(request.path) > 8192):
+        return False
+    for rule_host, method, pattern, status, media_type, payload, identifier in response_overrides():
+        if host != rule_host or request.method != method:
+            continue
+        try:
+            matched = pattern.fullmatch(request.path, timeout=0.005)
+        except TimeoutError:
+            return False
+        if matched is None:
+            continue
+        body_bytes = b"" if request.method == "HEAD" or status in {204, 205, 304} else payload
+        flow.response = http.Response.make(status, body_bytes, {
+            "Content-Type": media_type + "; charset=utf-8", "Cache-Control": "no-store",
+        })
+        flow.metadata["trafficlab_response_override_id"] = identifier
+        return True
+    return False
 
 
 def build_upstream_ca(source, destination):
@@ -83,6 +163,8 @@ async def request(flow: http.HTTPFlow):
         else:
             flow.response = http.Response.make(400, b"Invalid probe")
 
+        return
+    if override_response(flow):
         return
     target = HOST_ROUTES.get(flow.request.host.lower())
     if target and in_capture_scope(flow.request.host):
@@ -194,14 +276,15 @@ def emit(flow):
         "requestBodyTruncated": request_truncated, "responseBodyTruncated": response_truncated,
         "requestBodyUnavailable": request_unavailable, "responseBodyUnavailable": response_unavailable,
         "size": len(flow.response.raw_content or b"") if flow.response else 0,
-        "error": str(flow.error) if flow.error else ""
+        "error": str(flow.error) if flow.error else "",
+        "responseOverrideID": flow.metadata.get("trafficlab_response_override_id"),
     }
     print("TLFLOW " + json.dumps(event, ensure_ascii=False), flush=True)
 
 
 async def response(flow: http.HTTPFlow):
     rule = matching_rule(flow)
-    if rule and rule["action"] == "response-breakpoint" and in_capture_scope(flow.request.host):
+    if "trafficlab_response_override_id" not in flow.metadata and rule and rule["action"] == "response-breakpoint" and in_capture_scope(flow.request.host):
         await pause_request(flow, "response")
     emit(flow)
 

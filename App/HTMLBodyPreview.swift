@@ -16,12 +16,12 @@ enum HTMLBodyPreview {
         return """
         <!doctype html>
         <meta charset="utf-8">
-        <title>TrafficLab · HTML 미리보기</title>
+        <title>\(L10n.text("TrafficLab · HTML Preview"))</title>
         <style>
         html, body { margin: 0; height: 100%; }
         iframe { display: block; border: 0; width: 100%; height: 100%; }
         </style>
-        <iframe title="캡처된 HTML" sandbox referrerpolicy="no-referrer" srcdoc="\(escaped)"></iframe>
+        <iframe title="\(L10n.text("Captured HTML"))" sandbox referrerpolicy="no-referrer" srcdoc="\(escaped)"></iframe>
         """
     }
 

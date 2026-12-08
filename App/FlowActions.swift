@@ -43,7 +43,7 @@ extension AppModel {
         let command = (["curl"] + args).map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(command, forType: .string)
-        status = "cURL 명령을 복사했습니다."
+        status = L10n.text("Copied the cURL command.")
     }
 
     func retry(_ flow: CapturedFlow) {
@@ -60,11 +60,11 @@ extension AppModel {
         process.terminationHandler = { [weak self] finished in
             DispatchQueue.main.async {
                 self?.status = finished.terminationStatus == 0
-                    ? "재전송 완료 · 새 호출의 HTTP 상태를 확인하세요."
-                    : "재전송 실패 · cURL 종료 코드 \(finished.terminationStatus)"
+                    ? L10n.text("Request resent · Check the new request’s HTTP status.")
+                    : L10n.text("Resend failed · cURL exit code {0}", finished.terminationStatus)
             }
         }
-        do { try process.run(); status = "요청을 재전송하는 중입니다." }
+        do { try process.run(); status = L10n.text("Resending request…") }
         catch { alert = error.localizedDescription }
     }
 }

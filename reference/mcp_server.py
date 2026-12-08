@@ -15,12 +15,12 @@ MAX_LINE = 65536
 MAX_RESPONSE = 4 * 1024 * 1024
 
 
-def tool(name, description, properties=None, required=None, read_only=True):
+def tool(name, description, properties=None, required=None, read_only=True, idempotent=True):
     return {"name": name, "description": description,
             "inputSchema": {"type": "object", "properties": properties or {},
                             "required": required or [], "additionalProperties": False},
             "annotations": {"readOnlyHint": read_only, "destructiveHint": False,
-                            "idempotentHint": True, "openWorldHint": False}}
+                            "idempotentHint": idempotent, "openWorldHint": False}}
 
 
 FILTER = {
@@ -39,6 +39,17 @@ TOOLS = [
     tool("traffic_export", "Return at most 200 filtered requests as JSON, HAR or CSV text. Does not write files. May contain sensitive URLs or bodies.",
          FILTER | {"format": {"type": "string", "enum": ["json", "har", "csv"]},
                    "limit": {"type": "integer", "minimum": 1, "maximum": 200}}),
+    tool("response_overrides_list", "List local response override rules without returning their bodies."),
+    tool("response_override_create", "Create a response override for a captured loopback or Hosts-profile development request. Does not resend traffic. Use only when explicitly requested by the user.",
+         {"flow_id": {"type": "string", "minLength": 1, "maxLength": 128},
+          "pattern": {"type": "string", "minLength": 1, "maxLength": 2048},
+          "status": {"type": "integer", "minimum": 200, "maximum": 599},
+          "body": {"type": "string", "maxLength": 8192},
+          "content_type": {"type": "string", "enum": ["application/json", "text/html", "text/plain"]}},
+         ["flow_id", "status", "body", "content_type"], read_only=False, idempotent=False),
+    tool("response_override_set_enabled", "Enable or disable an existing local response override. Use only when explicitly requested by the user.",
+         {"rule_id": {"type": "string", "minLength": 36, "maxLength": 36},
+          "enabled": {"type": "boolean"}}, ["rule_id", "enabled"], read_only=False),
     tool("traffic_set_filter", "Change only the desktop inspector's visible search/method/status filters. Does not modify traffic or execute commands.",
          FILTER, read_only=False)
 ]
@@ -97,7 +108,9 @@ class MCPServer:
             return error(-32602, "Unknown or missing tool arguments")
         for key, value in arguments.items():
             field = schema["properties"][key]
-            valid = (type(value) is int and field["type"] == "integer") or (isinstance(value, str) and field["type"] == "string")
+            valid = ((type(value) is int and field["type"] == "integer") or
+                     (type(value) is bool and field["type"] == "boolean") or
+                     (isinstance(value, str) and field["type"] == "string"))
             if (not valid or ("enum" in field and value not in field["enum"]) or
                     ("pattern" in field and re.fullmatch(field["pattern"], value) is None) or
                     (isinstance(value, str) and not field.get("minLength", 0) <= len(value) <= field.get("maxLength", 65536)) or

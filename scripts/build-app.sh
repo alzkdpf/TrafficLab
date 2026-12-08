@@ -45,12 +45,16 @@ cat > "$app_path/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>dev.trafficlab.desktop</string>
 <key>CFBundleIconFile</key><string>TrafficLab</string>
 <key>CFBundleName</key><string>TrafficLab</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
+<key>CFBundleLocalizations</key><array><string>en</string><string>ko</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.5</string>
+<key>CFBundleShortVersionString</key><string>0.1.6</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSDocumentsFolderUsageDescription</key><string>등록한 로컬 프로젝트와 개발용 프록시 엔진을 읽고 실행하는 데 사용합니다.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>TrafficLab uses this folder to read registered projects and run the development proxy engine.</string>
 </dict></plist>
 PLIST
+mkdir -p "$app_path/Contents/Resources/ko.lproj"
+cp "$project_root/Localization/ko.lproj/InfoPlist.strings" "$app_path/Contents/Resources/ko.lproj/"
 codesign --force --deep --sign - "$app_path"
 printf '%s\n' "$app_path"

@@ -38,7 +38,7 @@ final class SimulatorProxy {
         guard self.hosts != hosts else { return }
         let current = try Self.status(settings.service)
         guard current.enabled, current.url == settings.url else {
-            throw Self.failure("시뮬레이터 프록시 설정이 바뀌었습니다. 스위치를 껐다가 다시 켜세요.")
+            throw Self.failure(L10n.text("Simulator proxy settings changed. Turn the switch off and back on."))
         }
         let body = try Self.pacResponse(hosts: hosts, proxyPort: proxyPort)
         let baseURL = settings.url.split(separator: "?", maxSplits: 1)[0]
@@ -54,7 +54,7 @@ final class SimulatorProxy {
             try Self.apply([.url(nextURL)], service: settings.service)
             let applied = try Self.status(settings.service)
             guard applied.enabled, applied.url == nextURL else {
-                throw Self.failure("macOS가 새 시뮬레이터 도메인 필터를 적용하지 않았습니다.")
+                throw Self.failure(L10n.text("macOS did not apply the new Simulator domain filter."))
             }
         } catch {
             response.withLock { $0 = previous }
@@ -76,10 +76,10 @@ final class SimulatorProxy {
                          kSCPropNetProxiesSOCKSEnable, kSCPropNetProxiesProxyAutoConfigEnable,
                          kSCPropNetProxiesProxyAutoDiscoveryEnable]
         guard !proxyKeys.contains(where: { effective[$0 as String] as? Int == 1 }) else {
-            throw failure("현재 활성 연결(\(service))에 프록시가 켜져 있습니다. 기존 프록시를 끈 뒤 다시 시도하세요.")
+            throw failure(L10n.text("The active connection ({0}) already uses a proxy. Turn it off and try again.", service))
         }
         let previous = try status(service)
-        guard !previous.enabled else { throw failure("활성 연결의 자동 프록시가 이미 사용 중입니다.") }
+        guard !previous.enabled else { throw failure(L10n.text("An automatic proxy is already in use on the active connection.")) }
         let response = OSAllocatedUnfairLock(initialState: try pacResponse(hosts: hosts, proxyPort: proxyPort))
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -100,17 +100,17 @@ final class SimulatorProxy {
                 try await Task.sleep(for: .milliseconds(100))
             }
             guard case .ready = listener.state, let port = listener.port else {
-                throw failure("테스트 도메인용 자동 프록시를 시작할 수 없습니다.")
+                throw failure(L10n.text("Could not start the automatic proxy for test domains."))
             }
             let url = "http://127.0.0.1:\(port.rawValue)/trafficlab-simulator-\(UUID().uuidString).pac"
             let settings = Settings(service: service, url: url, previousURL: previous.url)
-            guard try activeService() == service else { throw failure("네트워크 연결이 바뀌었습니다. 다시 시도하세요.") }
+            guard try activeService() == service else { throw failure(L10n.text("The network connection changed. Try again.")) }
             UserDefaults.standard.set(try JSONEncoder().encode(settings), forKey: recoveryKey)
             do {
                 try apply([.url(url), .enabled(true)], service: service)
                 let configured = try status(service)
                 guard configured.enabled, configured.url == url else {
-                    throw failure("macOS가 자동 프록시를 적용하지 않았습니다.")
+                    throw failure(L10n.text("macOS did not apply the automatic proxy."))
                 }
             } catch {
                 try? restoreInterruptedSession()
@@ -165,7 +165,7 @@ final class SimulatorProxy {
     private static func activeService() throws -> String {
         guard let store = SCDynamicStoreCreate(nil, "TrafficLab" as CFString, nil, nil),
               let prefs = SCPreferencesCreate(nil, "TrafficLab" as CFString, nil) else {
-            throw failure("macOS의 활성 네트워크를 확인할 수 없습니다.")
+            throw failure(L10n.text("Could not determine the active macOS network."))
         }
         for family in ["IPv4", "IPv6"] {
             let key = "State:/Network/Global/\(family)" as CFString
@@ -174,7 +174,7 @@ final class SimulatorProxy {
                let service = SCNetworkServiceCopy(prefs, id as CFString),
                let name = SCNetworkServiceGetName(service) { return name as String }
         }
-        throw failure("활성 네트워크 연결을 찾지 못했습니다.")
+        throw failure(L10n.text("Could not find an active network connection."))
     }
 
     private static func status(_ service: String) throws -> (url: String?, enabled: Bool) {
@@ -182,7 +182,7 @@ final class SimulatorProxy {
         let rows = output.split(whereSeparator: \.isNewline)
         guard let urlLine = rows.first(where: { $0.hasPrefix("URL: ") }),
               let enabledLine = rows.first(where: { $0.hasPrefix("Enabled: ") }) else {
-            throw failure("macOS 자동 프록시 상태를 읽을 수 없습니다.")
+            throw failure(L10n.text("Could not read the macOS automatic proxy settings."))
         }
         let url = String(urlLine.dropFirst(5))
         return (url == "(null)" ? nil : url, enabledLine == "Enabled: Yes")
@@ -214,7 +214,7 @@ final class SimulatorProxy {
             let authorized = try run("/usr/bin/osascript",
                                      arguments: ["-e", authorizationScript, "--"] + pending)
             if authorized.output.contains("(-128)") {
-                throw failure("관리자 인증이 취소되었습니다.")
+                throw failure(L10n.text("Administrator authentication was cancelled."))
             }
             guard authorized.succeeded else { throw failure(authorized.output) }
             return

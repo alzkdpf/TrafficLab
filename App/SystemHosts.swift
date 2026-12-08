@@ -19,24 +19,24 @@ enum SystemHosts {
         for line in contents.components(separatedBy: "\n") {
             switch line.trimmingCharacters(in: .whitespacesAndNewlines) {
             case begin:
-                guard !inside && !found else { throw failure("TrafficLab hosts 구역의 경계가 올바르지 않습니다.") }
+                guard !inside && !found else { throw failure(L10n.text("The TrafficLab hosts section is malformed.")) }
                 inside = true
                 found = true
             case end:
-                guard inside else { throw failure("TrafficLab hosts 구역의 경계가 올바르지 않습니다.") }
+                guard inside else { throw failure(L10n.text("The TrafficLab hosts section is malformed.")) }
                 inside = false
             default:
                 if !inside { output.append(line) }
             }
         }
-        guard !inside else { throw failure("TrafficLab hosts 구역의 끝을 찾지 못했습니다.") }
+        guard !inside else { throw failure(L10n.text("Could not find the end of the TrafficLab hosts section.")) }
         return output.joined(separator: "\n")
     }
 
     static func replacingManagedBlock(in current: String, with profile: String?) throws -> String {
         let unmanaged = try unmanagedContents(current)
         guard let profile else { return unmanaged }
-        guard profile.utf8.count <= maximumBytes else { throw failure("Hosts 프로필은 64 KiB까지 적용할 수 있습니다.") }
+        guard profile.utf8.count <= maximumBytes else { throw failure(L10n.text("Hosts profiles can be up to 64 KiB.")) }
 
         var systemAddresses: [String: Set<String>] = [:]
         for line in unmanaged.components(separatedBy: "\n") {
@@ -52,16 +52,16 @@ enum SystemHosts {
             guard let first = fields.first else { continue }
             guard fields.count > 1,
                   let ip = ipAddress(String(first)) ?? HostsRoute(address: String(first)).flatMap({ ipAddress($0.host) }) else {
-                throw failure("프로필 \(index + 1)행에 올바른 IP 주소와 호스트 이름을 입력하세요.")
+                throw failure(L10n.text("Enter a valid IP address and hostname on line {0} of the profile.", index + 1))
             }
             for field in fields.dropFirst() {
                 let name = normalize(field)
                 guard AppModel.parseCaptureDomains(name) == [name], !name.contains("*") else {
-                    throw failure("프로필 \(index + 1)행의 호스트 이름을 확인하세요.")
+                    throw failure(L10n.text("Check the hostname on line {0} of the profile.", index + 1))
                 }
                 if let addresses = systemAddresses[name] {
                     guard addresses.contains(ip) else {
-                        throw failure("\(name)이(가) /etc/hosts의 기존 항목과 충돌합니다. 기존 항목을 확인하세요.")
+                        throw failure(L10n.text("{0} conflicts with an existing /etc/hosts entry. Review that entry.", name))
                     }
                     continue
                 }
@@ -78,12 +78,12 @@ enum SystemHosts {
     static func apply(profile: String?) async throws {
         let original = try Data(contentsOf: file)
         guard let current = String(data: original, encoding: .utf8) else {
-            throw failure("/etc/hosts가 UTF-8 텍스트 파일이 아닙니다.")
+            throw failure(L10n.text("The /etc/hosts file is not UTF-8 text."))
         }
         let updated = try replacingManagedBlock(in: current, with: profile)
         let data = Data(updated.utf8)
         guard original != data else { return }
-        guard data.count <= maximumBytes else { throw failure("변경된 /etc/hosts가 64 KiB를 초과합니다.") }
+        guard data.count <= maximumBytes else { throw failure(L10n.text("The updated /etc/hosts file exceeds 64 KiB.")) }
         let fingerprint = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
         let encoded = data.base64EncodedString()
 
@@ -100,11 +100,11 @@ enum SystemHosts {
                     let details = String(decoding: messages.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                     task.waitUntilExit()
                     guard task.terminationStatus == 0 else {
-                        if details.contains("(-128)") { throw failure("관리자 인증이 취소되었습니다.") }
+                        if details.contains("(-128)") { throw failure(L10n.text("Administrator authentication was cancelled.")) }
                         if details.contains("HOSTS_CHANGED") {
-                            throw failure("다른 프로그램이 /etc/hosts를 변경했습니다. 다시 저장해 주세요.")
+                            throw failure(L10n.text("Another app changed /etc/hosts. Save again."))
                         }
-                        throw failure("/etc/hosts를 적용하지 못했습니다. \(details.trimmingCharacters(in: .whitespacesAndNewlines))")
+                        throw failure(L10n.text("Could not update /etc/hosts. {0}", details.trimmingCharacters(in: .whitespacesAndNewlines)))
                     }
                     continuation.resume()
                 } catch {

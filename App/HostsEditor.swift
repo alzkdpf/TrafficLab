@@ -13,13 +13,13 @@ struct HostsEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Hosts 프로필").font(.title2)
-            Text("저장 및 적용은 macOS의 /etc/hosts를 갱신합니다. 127.0.0.1:3000 app.example.test의 포트는 TrafficLab 프록시에만 적용됩니다.")
+            Text(L10n.text("Hosts Profiles")).font(.title2)
+            Text(L10n.text("Save and Apply updates /etc/hosts. In ‘127.0.0.1:3000 app.example.test’, the port applies only to the TrafficLab proxy."))
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
-                Button("시스템 hosts에서 추가") { addFromSystem() }
-                Button("빈 프로필 추가") {
-                    let profile = HostsProfile(name: "새 프로필", contents: "")
+                Button(L10n.text("Import System Hosts")) { addFromSystem() }
+                Button(L10n.text("Add Empty Profile")) {
+                    let profile = HostsProfile(name: L10n.text("New Profile"), contents: "")
                     profiles.append(profile)
                     selected = profile.id
                 }
@@ -30,31 +30,31 @@ struct HostsEditor: View {
                 }.frame(minWidth: 175, idealWidth: 200, maxWidth: 260)
                 if let index = profiles.firstIndex(where: { $0.id == selected }) {
                     VStack {
-                        TextField("프로필 이름", text: $profiles[index].name)
+                        TextField(L10n.text("Profile Name"), text: $profiles[index].name)
                         let hosts = profiles[index].routes.keys.sorted()
                         if !hosts.isEmpty {
-                            Picker("브라우저에서 열 도메인", selection: $profiles[index].testHost) {
-                                Text("첫 번째 도메인").tag(nil as String?)
+                            Picker(L10n.text("Domain to Open in Browser"), selection: $profiles[index].testHost) {
+                                Text(L10n.text("First Domain")).tag(nil as String?)
                                 ForEach(hosts, id: \.self) { Text($0).tag(Optional($0)) }
                             }
                         }
                         TextEditor(text: $profiles[index].contents)
                             .font(.system(.body, design: .monospaced))
-                            .accessibilityLabel("Hosts 파일 내용")
+                            .accessibilityLabel(L10n.text("Hosts File Contents"))
                     }.padding(.leading, 8).frame(minWidth: 420)
                 } else {
-                    ContentUnavailableView("프로필 선택", systemImage: "doc.text")
+                    ContentUnavailableView(L10n.text("Select a Profile"), systemImage: "doc.text")
                         .frame(minWidth: 420)
                 }
             }
             HStack {
                 Text(feedback).font(.caption)
                 Spacer()
-                Button("닫기") { dismiss() }
+                Button(L10n.text("Close")) { dismiss() }
                 if hasSystemProfile || model.activeHostsProfile != nil {
-                    Button("적용 해제") { removeSystemProfile() }.disabled(applying)
+                    Button(L10n.text("Unapply")) { removeSystemProfile() }.disabled(applying)
                 }
-                Button(applying ? "적용 중…" : "저장 및 적용") { save() }
+                Button(applying ? L10n.text("Applying…") : L10n.text("Save and Apply")) { save() }
                     .keyboardShortcut("s").disabled(!loaded || applying || selected == nil)
             }
         }.padding(20).frame(width: 760, height: 520).disabled(applying).interactiveDismissDisabled(applying)
@@ -66,22 +66,22 @@ struct HostsEditor: View {
                     selected = model.activeHostsProfile?.id ?? profiles.first?.id
                     hasSystemProfile = SystemHosts.hasManagedBlock()
                     loaded = true
-                } catch { feedback = "프로필 읽기 실패 · \(error.localizedDescription)" }
+                } catch { feedback = L10n.text("Could not read profiles · {0}", error.localizedDescription) }
             }
     }
 
     private func addFromSystem() {
         do {
             let contents = try SystemHosts.unmanagedContents(String(contentsOf: SystemHosts.file, encoding: .utf8))
-            let profile = HostsProfile(name: "시스템 hosts 복사본", contents: contents)
+            let profile = HostsProfile(name: L10n.text("System Hosts Copy"), contents: contents)
             profiles.append(profile)
             selected = profile.id
-        } catch { feedback = "hosts 읽기 실패 · \(error.localizedDescription)" }
+        } catch { feedback = L10n.text("Could not read hosts · {0}", error.localizedDescription) }
     }
 
     private func save() {
         guard profiles.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-            feedback = "모든 프로필에 이름을 입력하세요."
+            feedback = L10n.text("Enter a name for every profile.")
             return
         }
         guard let profile = profiles.first(where: { $0.id == selected }) else { return }
@@ -95,9 +95,9 @@ struct HostsEditor: View {
                 model.applyHostsProfile(profile)
                 do {
                     try data.write(to: store, options: .atomic)
-                    feedback = "\(profile.name) · /etc/hosts 적용 완료"
+                    feedback = L10n.text("{0} · Applied to /etc/hosts", profile.name)
                 } catch {
-                    feedback = "/etc/hosts는 적용됐지만 프로필을 저장하지 못했습니다. \(error.localizedDescription)"
+                    feedback = L10n.text("Updated /etc/hosts, but could not save the profile. {0}", error.localizedDescription)
                 }
             } catch {
                 feedback = error.localizedDescription
@@ -113,7 +113,7 @@ struct HostsEditor: View {
                 try await SystemHosts.apply(profile: nil)
                 hasSystemProfile = SystemHosts.hasManagedBlock()
                 model.applyHostsProfile(nil)
-                feedback = "시스템 hosts 적용을 해제했습니다."
+                feedback = L10n.text("Removed the profile from the system hosts file.")
             } catch {
                 feedback = error.localizedDescription
             }

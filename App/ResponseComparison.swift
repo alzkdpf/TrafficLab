@@ -10,9 +10,9 @@ struct ResponseComparison: Identifiable {
               !baseline.responseBodyTruncated, !current.responseBodyTruncated,
               !baseline.responseBody.hasPrefix("[Binary content:"),
               !current.responseBody.hasPrefix("[Binary content:") else {
-            return "본문 일부가 누락되어 전체 내용을 비교할 수 없습니다."
+            return L10n.text("The full bodies cannot be compared because some content is missing.")
         }
-        return baseline.responseBody == current.responseBody ? "본문 동일" : "본문 변경"
+        return baseline.responseBody == current.responseBody ? L10n.text("Bodies match") : L10n.text("Bodies differ")
     }
 }
 
@@ -24,23 +24,23 @@ struct ResponseComparisonView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("응답 비교").font(.title2.weight(.semibold))
+                Text(L10n.text("Compare Responses")).font(.title2.weight(.semibold))
                 Spacer()
-                Picker("본문 형식", selection: $pretty) {
+                Picker(L10n.text("Body Format"), selection: $pretty) {
                     Text("Raw").tag(false)
                     Text("Pretty").tag(true)
                 }.pickerStyle(.segmented).frame(width: 170)
             }
-            Text("상태 \(pair.baseline.status) → \(pair.current.status) · \(pair.bodySummary)")
+            Text(L10n.text("Status {0} → {1} · {2}", pair.baseline.status, pair.current.status, pair.bodySummary))
                 .foregroundStyle(.secondary)
             Divider()
             HSplitView {
-                column("기준 응답", pair.baseline)
-                column("비교 응답", pair.current)
+                column(L10n.text("Baseline Response"), pair.baseline)
+                column(L10n.text("Current Response"), pair.current)
             }
             HStack {
                 Spacer()
-                Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L10n.text("Close")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }.padding(20).frame(width: 840, height: 560)
     }
@@ -51,14 +51,14 @@ struct ResponseComparisonView: View {
             Text("\(flow.method) \(flow.url)").font(.caption).textSelection(.enabled)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("헤더").font(.headline)
+                    Text(L10n.text("Headers")).font(.headline)
                     Text(flow.responseHeaders.filter { $0.count == 2 }.map { "\($0[0]): \($0[1])" }.joined(separator: "\n"))
                     Divider()
-                    Text("본문").font(.headline)
+                    Text(L10n.text("Body")).font(.headline)
                     if flow.responseBodyUnavailable {
-                        Text("수집되지 않은 본문")
+                        Text(L10n.text("Body Not Captured"))
                     } else if flow.responseBody.isEmpty {
-                        Text("응답 본문이 비어 있습니다.")
+                        Text(L10n.text("The response body is empty."))
                     } else {
                         BodyCodeView(bodyText: flow.responseBody, headers: flow.responseHeaders, pretty: pretty)
                     }

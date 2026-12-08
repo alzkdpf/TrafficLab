@@ -22,6 +22,7 @@ struct CapturedFlow: Codable, Identifiable, Hashable {
     let responseBodyUnavailable: Bool
     let size: Int
     let error: String
+    var responseOverrideID: UUID? = nil
     var completionSortValue: Double { completedTimestamp ?? -.infinity }
     func matchesSearch(_ query: String) -> Bool {
         query.isEmpty || "\(method) \(url) \(status)".localizedCaseInsensitiveContains(query)
@@ -85,6 +86,8 @@ final class AppModel: ObservableObject {
     }
 
     func selectDomain(_ host: String, includeSubdomains: Bool = false) {
+        showsOverriddenCalls = false
+        responseOverrideFilter = nil
         selectedDomain = host
         selectsDomainGroup = includeSubdomains
         selection = nil
@@ -189,7 +192,7 @@ final class AppModel: ObservableObject {
             disableSimulatorProxy()
             return
         }
-        status = "시뮬레이터 프록시 켜짐 · \(proxy.networkService)"
+        status = L10n.text("Simulator proxy on · {0}", proxy.networkService)
     }
 
     func disableSimulatorProxy() {
@@ -197,7 +200,7 @@ final class AppModel: ObservableObject {
         do {
             try simulatorProxy.disable()
             self.simulatorProxy = nil
-            status = "시뮬레이터 프록시 꺼짐"
+            status = L10n.text("Simulator proxy off")
         } catch {
             alert = error.localizedDescription
         }
@@ -211,7 +214,7 @@ final class AppModel: ObservableObject {
             pattern.hasPrefix("*.") ? host.hasSuffix(pattern.dropFirst()) : host == pattern
         }) { return true }
         guard Self.parseCaptureDomains(host) == [host], patterns.count < 100 else {
-            alert = "검사 도메인에서 \(host)을(를) 추가하거나 검사 목록을 비운 뒤 다시 시도하세요."
+            alert = L10n.text("Add {0} to Inspect Domains or clear the list, then try again.", host)
             return false
         }
         captureDomains = (patterns + [host]).joined(separator: ", ")
@@ -254,13 +257,13 @@ final class AppModel: ObservableObject {
         guard capturing, let engine, !restartForSettings else { return }
         restartForSettings = true
         engineReady = false
-        status = "캡처 설정 적용 중"
+        status = L10n.text("Applying capture settings…")
         engine.terminate()
     }
 
     func prepareProxyCapture() async -> Bool {
         guard !usesLocalCapture else {
-            alert = "브라우저를 프록시로 캡처하려면 캡처를 중지하고 HTTP 프록시 모드를 선택하세요."
+            alert = L10n.text("Stop capture and select HTTP Proxy mode to capture browser traffic through the proxy.")
             return false
         }
         if !capturing { startCapture() }
@@ -270,7 +273,7 @@ final class AppModel: ObservableObject {
             do { try await Task.sleep(for: .milliseconds(100)) }
             catch { return false }
         }
-        alert = "프록시가 준비되지 않았습니다. 실행 로그를 확인하세요."
+        alert = L10n.text("The proxy is not ready. Check the engine log.")
         return false
     }
 
@@ -283,6 +286,38 @@ final class AppModel: ObservableObject {
         }) else { return nil }
         return Array(Set(entries)).sorted()
     }
+    @Published private(set) var responseOverrides: [ResponseOverride] = []
+    @Published var responseOverrideFilter: UUID?
+    @Published var showsOverriddenCalls = false
+
+    private var responseOverridesURL: URL { dataDirectory.appendingPathComponent("response-overrides.json") }
+
+    func canOverrideResponse(_ host: String) -> Bool {
+        !usesLocalCapture && (["localhost", "127.0.0.1", "::1"].contains(host) || activeHostsProfile?.routes[host] != nil)
+    }
+
+    func saveResponseOverride(_ rule: ResponseOverride) throws {
+        guard rule.valid, canOverrideResponse(rule.host) || !rule.enabled else {
+            throw CocoaError(.validationMissingMandatoryProperty)
+        }
+        var rules = responseOverrides
+        if let index = rules.firstIndex(where: { $0.id == rule.id }) { rules[index] = rule }
+        else { rules.append(rule) }
+        try persistResponseOverrides(rules)
+    }
+
+    func deleteResponseOverride(_ id: UUID) throws {
+        try persistResponseOverrides(responseOverrides.filter { $0.id != id })
+        if responseOverrideFilter == id { responseOverrideFilter = nil }
+    }
+
+    private func persistResponseOverrides(_ rules: [ResponseOverride]) throws {
+        let data = try JSONEncoder().encode(rules)
+        guard rules.count <= 100, data.count <= 8 * 1024 * 1024 else { throw CocoaError(.fileWriteOutOfSpace) }
+        try data.write(to: responseOverridesURL, options: .atomic)
+        responseOverrides = rules
+    }
+
     @Published var localRule = LocalRule() {
         didSet {
             if let data = try? JSONEncoder().encode(localRule) {
@@ -291,7 +326,7 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var engineReady = false
-    @Published var mcpStatus = "시작 전"
+    @Published var mcpStatus = L10n.text("Not started")
     @Published var mcpEnabled = true {
         didSet {
             UserDefaults.standard.set(mcpEnabled, forKey: "mcpEnabled")
@@ -299,7 +334,7 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var commandRunning = false
-    @Published var status = "캡처를 시작하면 실제 호출이 표시됩니다."
+    @Published var status = L10n.text("Start capture to see requests here.")
     @Published var logs = ""
     @Published var alert: String?
     @Published var enginePath: String {
@@ -351,13 +386,17 @@ final class AppModel: ObservableObject {
             if FileManager.default.fileExists(atPath: url.path) {
                 projects = try JSONDecoder().decode([RegisteredProject].self, from: Data(contentsOf: url))
             }
-        } catch { alert = "프로젝트 저장소를 읽을 수 없습니다: \(error.localizedDescription)" }
+        } catch { alert = L10n.text("Could not read the project store: {0}", error.localizedDescription) }
         if UserDefaults.standard.object(forKey: "mcpEnabled") != nil {
             mcpEnabled = UserDefaults.standard.bool(forKey: "mcpEnabled")
         }
         if storageDirectory == nil, let data = UserDefaults.standard.data(forKey: "localRule"),
            let saved = try? JSONDecoder().decode(LocalRule.self, from: data) {
             localRule = saved
+        }
+        if let data = try? Data(contentsOf: responseOverridesURL),
+           let rules = try? JSONDecoder().decode([ResponseOverride].self, from: data) {
+            responseOverrides = rules
         }
         if storageDirectory == nil {
             captureDomains = UserDefaults.standard.string(forKey: "captureDomains") ?? ""
@@ -384,6 +423,8 @@ final class AppModel: ObservableObject {
             return searchMatches && methodMatches && Self.statusMatches(flow.status, filter: statusFilter)
                 && (selectedTypes.isEmpty || selectedTypes.contains(flow.resourceType))
                 && matchesDomain(flow)
+                && (!showsOverriddenCalls || flow.responseOverrideID != nil)
+                && (responseOverrideFilter == nil || flow.responseOverrideID == responseOverrideFilter)
         }
     }
 
@@ -418,6 +459,8 @@ final class AppModel: ObservableObject {
         resources.appendingPathComponent(name)
     }
 
+    var mcpIsListening: Bool { bridge != nil }
+
     var socketPath: String { dataDirectory.appendingPathComponent("mcp.sock").path }
 
     func startMCP() {
@@ -426,13 +469,13 @@ final class AppModel: ObservableObject {
             bridge = try LocalBridge(path: socketPath) { [weak self] request in
                 self?.handleBridge(request) ?? ["error": ["code": "APP_CLOSED", "message": "App is closing"]]
             }
-            mcpStatus = "연결 가능 · 로컬 사용자 전용"
-        } catch { mcpStatus = "연결 실패 · \(error.localizedDescription)" }
+            mcpStatus = L10n.text("Ready · Local user only")
+        } catch { mcpStatus = L10n.text("Connection failed · {0}", error.localizedDescription) }
     }
 
     func stopMCP() {
         bridge?.stop(); bridge = nil
-        mcpStatus = "연결 중지"
+        mcpStatus = L10n.text("Disconnected")
     }
 
     func handleBridge(_ request: [String: Any]) -> [String: Any] {
@@ -453,14 +496,15 @@ final class AppModel: ObservableObject {
         let offset = min(matched.count, max(0, args["offset"] as? Int ?? 0))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.5", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.6", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]
         case "traffic_search":
             let rows: [[String: Any]] = matched.dropFirst(offset).prefix(limit).map {
                 ["id": $0.id, "url": $0.url, "method": $0.method, "status": $0.status,
-                 "durationMs": $0.durationMs, "size": $0.size, "timestamp": $0.timestamp]
+                 "durationMs": $0.durationMs, "size": $0.size, "timestamp": $0.timestamp,
+                 "responseOverrideID": $0.responseOverrideID.map { $0.uuidString } as Any? ?? NSNull()]
             }
             return ["result": ["total": matched.count, "offset": offset, "items": rows]]
         case "traffic_inspect":
@@ -475,6 +519,43 @@ final class AppModel: ObservableObject {
                 return failure("EXPORT_LIMIT", "Use a narrower query or a lower limit")
             }
             return ["result": ["format": format, "count": min(matched.count, limit), "text": String(decoding: data, as: UTF8.self)]]
+        case "response_overrides_list":
+            return ["result": responseOverrides.map(\.mcpSummary)]
+        case "response_override_create":
+            guard let id = args["flow_id"] as? String,
+                  let flow = flows.first(where: { $0.id == id }) else {
+                return failure("FLOW_NOT_FOUND", "Request is no longer in the capture buffer")
+            }
+            guard var rule = ResponseOverride(flow: flow), canOverrideResponse(rule.host) else {
+                return failure("TARGET_NOT_LOCAL", "Overrides require an HTTP proxy capture of a loopback or active Hosts development domain")
+            }
+            guard let status = args["status"] as? Int, let body = args["body"] as? String,
+                  body.utf8.count <= 8192, let contentType = args["content_type"] as? String else {
+                return failure("INVALID_ARGUMENT", "Provide status, content type and a replacement body up to 8 KiB")
+            }
+            rule.status = status
+            rule.body = body
+            rule.contentType = contentType
+            if let pattern = args["pattern"] as? String { rule.pattern = pattern }
+            guard rule.valid else { return failure("INVALID_ARGUMENT", "Invalid response override") }
+            do { try saveResponseOverride(rule) }
+            catch { return failure("OVERRIDE_SAVE_FAILED", "Could not save the local response override") }
+            return ["result": rule.mcpSummary]
+        case "response_override_set_enabled":
+            guard let id = (args["rule_id"] as? String).flatMap(UUID.init(uuidString:)),
+                  var rule = responseOverrides.first(where: { $0.id == id }) else {
+                return failure("RULE_NOT_FOUND", "No response override has that ID")
+            }
+            guard let enabled = args["enabled"] as? Bool else {
+                return failure("INVALID_ARGUMENT", "Enabled must be a boolean")
+            }
+            guard !enabled || canOverrideResponse(rule.host) else {
+                return failure("TARGET_NOT_LOCAL", "The configured development target is no longer available")
+            }
+            rule.enabled = enabled
+            do { try saveResponseOverride(rule) }
+            catch { return failure("OVERRIDE_SAVE_FAILED", "Could not save the local response override") }
+            return ["result": rule.mcpSummary]
         case "traffic_set_filter":
             query = q; methodFilter = m; statusFilter = s
             return ["result": ["visibleCount": filtered.count, "query": query, "method": methodFilter, "status": statusFilter]]
@@ -498,7 +579,7 @@ final class AppModel: ObservableObject {
         do {
             let file = directory.appendingPathComponent(request.id.uuidString.lowercased())
             if let body, body.utf8.count > 65_536 {
-                alert = "본문은 64KiB까지 수정할 수 있습니다."
+                alert = L10n.text("You can edit up to 64 KiB of the body.")
                 return
             }
             let command = forward ? (body.map { "edit\n" + $0 } ?? "continue") : "cancel"
@@ -515,9 +596,11 @@ final class AppModel: ObservableObject {
             let text = String(decoding: line, as: UTF8.self)
             if text == "TLREADY" {
                 engineReady = true
-                status = usesLocalCapture ? "수집 중 · Mac 발신 트래픽" : "수집 중 · 127.0.0.1:\(port)"
+                status = usesLocalCapture ? L10n.text("Capturing · Mac outbound traffic") : L10n.text("Capturing · 127.0.0.1:{0}", port)
+            } else if text.hasPrefix("TLOVERRIDEERROR ") {
+                alert = L10n.text("Could not apply response override rules. ") + String(text.dropFirst("TLOVERRIDEERROR ".count))
             } else if text.hasPrefix("TLUPSTREAMCAERROR ") {
-                alert = "업스트림 CA를 적용하지 못했습니다. " + String(text.dropFirst("TLUPSTREAMCAERROR ".count))
+                alert = L10n.text("Could not apply the upstream CA. ") + String(text.dropFirst("TLUPSTREAMCAERROR ".count))
             } else if text.hasPrefix("TLPENDING "),
                       let item = try? JSONDecoder().decode(PendingRequest.self, from: Data(text.dropFirst(10).utf8)) {
                 pendingRequests.append(item)
@@ -531,7 +614,7 @@ final class AppModel: ObservableObject {
                 else { flows.append(flow) }
                 if flows.count > Self.maxFlows {
                     flows.removeFirst(flows.count - Self.maxFlows)
-                    status = "메모리 한도: 최근 10,000건만 유지합니다. 필요하면 내보내세요."
+                    status = L10n.text("Memory limit: Only the latest 10,000 requests are kept. Export them if needed.")
                 }
             } else { log(text + "\n") }
         }
@@ -540,7 +623,7 @@ final class AppModel: ObservableObject {
     func startCapture() {
         guard !capturing else { return }
         guard FileManager.default.isExecutableFile(atPath: enginePath) else {
-            alert = "설정에서 mitmdump 실행 파일을 선택하세요. mitmproxy 엔진이 필요합니다."
+            alert = L10n.text("Select the mitmdump executable in Settings. The mitmproxy engine is required.")
             return
         }
         do {
@@ -556,20 +639,20 @@ final class AppModel: ObservableObject {
                               "-s", resource("desktop_addon.py").path]
             if usesLocalCapture {
                 guard let mode = Self.localCaptureMode(captureProcesses) else {
-                    alert = "쉼표로 구분한 프로세스 이름이나 PID를 입력하세요."
+                    alert = L10n.text("Enter comma-separated process names or PIDs.")
                     return
                 }
                 arguments += ["--mode", mode]
             }
             let routes = usesLocalCapture ? [:] : activeHostsProfile?.routes ?? [:]
             guard !routes.values.contains(where: { $0.port == port }) else {
-                alert = "로컬 서버의 포트를 TrafficLab 프록시 포트와 다르게 설정하세요."
+                alert = L10n.text("Use a different port for the local server and the TrafficLab proxy.")
                 return
             }
             var domains: [String] = []
             if project == nil {
                 guard let parsed = Self.parseCaptureDomains(captureDomains) else {
-                    alert = "도메인 이름만 입력하세요. URL·포트 대신 도메인 또는 *.example.com 형식을 사용하세요."
+                    alert = L10n.text("Enter domain names or patterns such as *.example.com, without URLs or ports.")
                     return
                 }
                 domains = parsed.isEmpty ? [] : Set(parsed).union(routes.keys).sorted()
@@ -594,13 +677,15 @@ final class AppModel: ObservableObject {
             env.removeValue(forKey: "TRAFFICLAB_UPSTREAM_CA")
             if let upstreamCAPath { env["TRAFFICLAB_UPSTREAM_CA"] = upstreamCAPath }
             env["TRAFFICLAB_CAPTURE_DOMAINS"] = domains.joined(separator: ",")
+            env.removeValue(forKey: "TRAFFICLAB_RESPONSE_OVERRIDES")
+            if !usesLocalCapture { env["TRAFFICLAB_RESPONSE_OVERRIDES"] = responseOverridesURL.path }
             env["TRAFFICLAB_HOST_ROUTES"] = String(decoding: try JSONEncoder().encode(routes), as: UTF8.self)
             env["PYTHONUNBUFFERED"] = "1"
             env["PYTHONDONTWRITEBYTECODE"] = "1"
             env.removeValue(forKey: "TRAFFICLAB_LOCAL_RULE")
             if localRule.enabled {
                 guard localRule.valid else {
-                    alert = "로컬 응답 규칙의 입력을 확인하세요."
+                    alert = L10n.text("Check the local response rule settings.")
                     return
                 }
                 env["TRAFFICLAB_LOCAL_RULE"] = String(decoding: try JSONEncoder().encode(localRule), as: UTF8.self)
@@ -633,7 +718,7 @@ final class AppModel: ObservableObject {
                     guard let self, self.engine === p else { return }
                     self.capturing = false
                     self.engineReady = false
-                    self.status = "캡처 종료 · exit \(p.terminationStatus)"
+                    self.status = L10n.text("Capture stopped · Exit {0}", p.terminationStatus)
                     self.stopCommand()
                     self.engine = nil
                     self.clearPendingRequests()
@@ -647,10 +732,10 @@ final class AppModel: ObservableObject {
             try proc.run()
             engine = proc
             capturing = true
-            status = usesLocalCapture ? "로컬 캡처 시작 중 · macOS 확장 승인 안내를 확인하세요." : "엔진 시작 · 127.0.0.1:\(port) · 준비 상태는 로그에서 확인하세요."
+            status = usesLocalCapture ? L10n.text("Starting local capture · Check the macOS extension approval prompt.") : L10n.text("Starting engine · 127.0.0.1:{0} · Check the log for readiness.", port)
             DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak proc] in
                 guard let self, let proc, self.engine === proc, self.capturing, !self.engineReady else { return }
-                self.status = "엔진 준비 지연 · macOS 폴더 접근 요청이나 실행 로그를 확인하세요."
+                self.status = L10n.text("The engine is taking longer than expected. Check for a macOS folder access prompt or review the log.")
             }
         } catch { clearPendingRequests(); alert = error.localizedDescription }
     }
@@ -673,7 +758,7 @@ final class AppModel: ObservableObject {
     func runProject() {
         guard let item = project, engineReady, !commandRunning, let ca = activeCA else { return }
         guard FileManager.default.fileExists(atPath: ca.path) else {
-            alert = "엔진이 아직 CA를 준비하지 않았습니다. 로그를 확인하고 다시 실행하세요."
+            alert = L10n.text("The engine has not generated a CA yet. Check the log and try again.")
             return
         }
         do {
@@ -712,14 +797,14 @@ final class AppModel: ObservableObject {
                 DispatchQueue.main.async {
                     guard let self, self.command === p else { return }
                     self.commandRunning = false
-                    self.log("\n프로젝트 명령 종료: \(p.terminationStatus)\n")
+                    self.log(L10n.text("\nProject command exited with code {0}\n", p.terminationStatus))
                     self.command = nil
                 }
             }
             try proc.run()
             command = proc
             commandRunning = true
-            log("\n프로젝트 실행 준비: \(item.name) · 인증서 검사 후 명령을 시작합니다.\n")
+            log(L10n.text("\nPreparing {0} · The command will start after certificate verification.\n", item.name))
         } catch { alert = error.localizedDescription }
     }
 
@@ -737,12 +822,12 @@ final class AppModel: ObservableObject {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "trafficlab-\(Int(Date().timeIntervalSince1970)).\(format)"
         panel.allowedContentTypes = format == "csv" ? [.commaSeparatedText] : format == "har" ? [UTType(filenameExtension: "har") ?? .data] : [.json]
-        panel.message = "현재 필터에 표시된 \(list.count)건을 내보냅니다. URL과 본문에는 민감정보가 포함될 수 있습니다."
+        panel.message = L10n.text("Exporting {0} requests from the current filter. URLs and bodies may contain sensitive information.", list.count)
         if panel.runModal() == .OK, let url = panel.url {
             do {
                 let data = try exportData(format)
                 try data.write(to: url, options: .atomic)
-                status = "\(list.count)건 내보냄 · \(url.lastPathComponent)"
+                status = L10n.text("Exported {0} requests · {1}", list.count, url.lastPathComponent)
             } catch { alert = error.localizedDescription }
         }
     }

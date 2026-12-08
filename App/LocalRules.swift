@@ -35,46 +35,46 @@ struct LocalRuleEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("로컬 응답 규칙").font(.title2.weight(.semibold))
+            Text(L10n.text("Local Response Rule")).font(.title2.weight(.semibold))
             Form {
-                Toggle("다음 캡처부터 적용", isOn: $model.localRule.enabled)
-                TextField("로컬 HTTP URL", text: $model.localRule.url)
-                Picker("메서드", selection: $model.localRule.method) {
+                Toggle(L10n.text("Apply on Next Capture"), isOn: $model.localRule.enabled)
+                TextField(L10n.text("Local HTTP URL"), text: $model.localRule.url)
+                Picker(L10n.text("Method"), selection: $model.localRule.method) {
                     ForEach(["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], id: \.self) { Text($0) }
                 }
-                Picker("동작", selection: $model.localRule.action) {
-                    Text("모의 응답").tag("mock")
-                    Text("요청 지연").tag("delay")
-                    Text("로컬 대상으로 매핑").tag("map")
-                    Text("요청 일시정지").tag("breakpoint")
-                    Text("응답 일시정지").tag("response-breakpoint")
-                    Text("캐시 재검증").tag("no-cache")
+                Picker(L10n.text("Action"), selection: $model.localRule.action) {
+                    Text(L10n.text("Mock Response")).tag("mock")
+                    Text(L10n.text("Delay Request")).tag("delay")
+                    Text(L10n.text("Map to Local Target")).tag("map")
+                    Text(L10n.text("Pause Request")).tag("breakpoint")
+                    Text(L10n.text("Pause Response")).tag("response-breakpoint")
+                    Text(L10n.text("Revalidate Cache")).tag("no-cache")
                 }
                 if model.localRule.action == "mock" {
-                    TextField("응답 상태 코드", value: $model.localRule.status, format: .number)
-                    Button("응답 파일 불러오기…") { importBody() }
+                    TextField(L10n.text("Response Status Code"), value: $model.localRule.status, format: .number)
+                    Button(L10n.text("Load Response File…")) { importBody() }
                     if let importError { Text(importError).font(.caption).foregroundStyle(.red) }
                     TextEditor(text: $model.localRule.body)
                         .font(.system(.body, design: .monospaced))
-                        .frame(minHeight: 95).accessibilityLabel("모의 응답 본문")
+                        .frame(minHeight: 95).accessibilityLabel(L10n.text("Mock Response Body"))
                 } else if model.localRule.action == "map" {
-                    TextField("대상 로컬 HTTP URL", text: Binding(
+                    TextField(L10n.text("Local Target HTTP URL"), text: Binding(
                         get: { model.localRule.destination ?? "" },
                         set: { model.localRule.destination = $0 }
                     ))
                 } else if ["breakpoint", "response-breakpoint"].contains(model.localRule.action) {
-                    Text("계속 또는 중단을 선택할 때까지 최대 30초 대기합니다.")
+                    Text(L10n.text("Waits up to 30 seconds for Continue or Abort."))
                 } else if model.localRule.action == "delay" {
-                    TextField("지연 시간(ms)", value: $model.localRule.delay, format: .number)
+                    TextField(L10n.text("Delay (ms)"), value: $model.localRule.delay, format: .number)
                 }
             }
             if !model.localRule.valid {
-                Text("포트를 포함한 로컬 HTTP URL, 상태 200–599, 지연 0–10,000ms, 본문 최대 64KiB를 확인하세요.")
+                Text(L10n.text("Enter a local HTTP URL with a port, a status from 200 to 599, a delay from 0 to 10,000 ms, and a body up to 64 KiB."))
                     .font(.caption).foregroundStyle(.red)
             }
-            Text("메서드와 URL이 모두 일치하면 적용합니다. 캡처 중 변경한 설정은 다음 캡처에서 적용됩니다.")
+            Text(L10n.text("The method and URL must both match. Changes take effect on the next capture."))
                 .font(.caption).foregroundStyle(.secondary)
-            Button("닫기") { dismiss() }.keyboardShortcut(.defaultAction)
+            Button(L10n.text("Close")) { dismiss() }.keyboardShortcut(.defaultAction)
         }.padding(22).frame(width: 560)
     }
 
@@ -87,7 +87,7 @@ struct LocalRuleEditor: View {
             defer { try? file.close() }
             let data = try file.read(upToCount: 65_537) ?? Data()
             guard data.count <= 65_536, let body = String(data: data, encoding: .utf8) else {
-                importError = "64KiB 이하의 UTF-8 파일을 선택하세요."
+                importError = L10n.text("Select a UTF-8 file up to 64 KiB.")
                 return
             }
             model.localRule.body = body

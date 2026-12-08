@@ -33,6 +33,7 @@ pyopenssl==26.5.1
 pyparsing==3.3.3
 pyperclip==1.11.0
 referencing==0.37.0
+regex==2026.12.6
 rpds-py==2026.9.1
 ruamel-yaml==0.19.1
 service-identity==26.1.0

@@ -324,3 +324,115 @@ struct InspectorTests {
     #expect(preview.contains("&lt;/iframe&gt;&lt;script&gt;alert(&quot;a&amp;b&quot;)&lt;/script&gt;"))
     #expect(!preview.contains("<script>"))
 }
+
+@Test func assistantConnectionPromptIncludesRegisteredToolNames() {
+    let prompt = AssistantClient.connectionPrompt("Check my capture.")
+    #expect(prompt.contains("trafficlab's app_status"))
+    #expect(prompt.contains("trafficlab-chrome's list_pages"))
+    #expect(prompt.hasSuffix("Check my capture."))
+}
+
+@Test func githubUpdaterOnlySelectsNewStableReleaseWithTrustedAsset() throws {
+    let digest = "sha256:" + String(repeating: "a", count: 64)
+    let name = "TrafficLab-0.1.10-macOS-arm64.dmg"
+    let url = try #require(URL(string: "https://github.com/alzkdpf/TrafficLab/releases/download/v0.1.10/" + name))
+    let asset = GitHubUpdate.Asset(name: name, browser_download_url: url, digest: digest, size: 1000)
+    let latest = GitHubUpdate(tag_name: "v0.1.10", draft: false, prerelease: false, assets: [asset])
+    #expect(try latest.installer(newerThan: "0.1.9")?.name == name)
+    #expect(try latest.installer(newerThan: "0.1.10") == nil)
+    #expect(try latest.installer(newerThan: "0.2.0") == nil)
+
+    let preview = GitHubUpdate(tag_name: "v0.1.10", draft: false, prerelease: true, assets: [asset])
+    #expect(try preview.installer(newerThan: "0.1.9") == nil)
+
+    let unsigned = GitHubUpdate.Asset(name: name, browser_download_url: url, digest: nil, size: 1000)
+    let incomplete = GitHubUpdate(tag_name: "v0.1.10", draft: false, prerelease: false, assets: [unsigned])
+    #expect(throws: UpdateError.self) { try incomplete.installer(newerThan: "0.1.9") }
+}
+
+extension InspectorTests {
+    @Test @MainActor func responseOverrideSeedsEscapedPathWithoutCapturedQueryOrBody() throws {
+        var event = sample
+        event["url"] = "http://127.0.0.1:3000/items.v1?q=private-fixture"
+        let flow = try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: event))
+        let rule = try #require(ResponseOverride(flow: flow))
+
+        #expect(rule.valid)
+        #expect(rule.host == "127.0.0.1")
+        #expect(rule.method == "POST")
+        #expect(rule.body.isEmpty)
+        #expect(!rule.pattern.contains("private-fixture"))
+        #expect("/items.v1?q=another".range(of: rule.pattern, options: .regularExpression) != nil)
+        #expect("/itemsZv1".range(of: rule.pattern, options: .regularExpression) == nil)
+    }
+}
+
+@Test func codexDiscoveryPrefersBundleWithExecutableWhenIdentifierIsShared() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    func bundle(_ name: String, cliPath: String? = nil) throws -> URL {
+        let app = directory.appendingPathComponent(name)
+        let resources = app.appendingPathComponent("Contents/Resources")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        let info = ["CFBundleIdentifier": "com.openai.codex", "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: app.appendingPathComponent("Contents/Info.plist"))
+        if let cliPath {
+            let binary = resources.appendingPathComponent(cliPath)
+            try FileManager.default.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: binary)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+        }
+        return app
+    }
+
+    let chat = try bundle("ChatGPT.app", cliPath: "codex-cli/bin/codex")
+    let codex = try bundle("Codex.app", cliPath: "codex")
+    let legacy = try bundle("Legacy.app")
+    #expect(AssistantClient.codexDesktop(in: [legacy, codex]) == codex)
+    #expect(AssistantClient.codexDesktop(in: [chat, codex]) == chat)
+    #expect(AssistantClient.codexDesktop(in: [legacy]) == nil)
+}
+
+@Test func appStringsResolveInBothLanguagesAndPreserveArguments() throws {
+    let englishURL = try #require(Bundle.module.url(forResource: "en", withExtension: "lproj"))
+    let koreanURL = try #require(Bundle.module.url(forResource: "ko", withExtension: "lproj"))
+    let english = try #require(Bundle(url: englishURL))
+    let korean = try #require(Bundle(url: koreanURL))
+    #expect(L10n.text("Start Capture", bundle: english) == "Start Capture")
+    #expect(L10n.text("Start Capture", bundle: korean) == "캡처 시작")
+    #expect(L10n.text("Exported {0} requests · {1}", 3, "sample", bundle: korean) == "3건 내보냄 · sample")
+    #expect(L10n.text("{0} / {1} requests", "{1}", 2, bundle: english) == "{1} / 2 requests")
+}
+
+extension InspectorTests {
+    @Test @MainActor func mcpResponseOverridesAreLocalAndCanBeDisabled() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = AppModel(storageDirectory: directory)
+        var event = sample
+        event["url"] = "http://127.0.0.1:3000/test"
+        let local = try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: event))
+        let remote = try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: sample))
+        model.flows = [remote]
+        let args: [String: Any] = [
+            "flow_id": local.id, "status": 429, "body": "test response", "content_type": "text/plain",
+        ]
+        let call: [String: Any] = ["version": 1, "method": "response_override_create", "arguments": args]
+        #expect((model.handleBridge(call)["error"] as? [String: String])?["code"] == "TARGET_NOT_LOCAL")
+
+        model.flows = [local]
+        let created = try #require(model.handleBridge(call)["result"] as? [String: Any])
+        let id = try #require(created["rule_id"] as? String)
+        #expect(created["body"] == nil)
+        #expect(created["enabled"] as? Bool == true)
+        let changed = model.handleBridge([
+            "version": 1, "method": "response_override_set_enabled",
+            "arguments": ["rule_id": id, "enabled": false],
+        ])
+        #expect((changed["result"] as? [String: Any])?["enabled"] as? Bool == false)
+        let result = model.handleBridge(["version": 1, "method": "response_overrides_list", "arguments": [:]])
+        #expect((result["result"] as? [[String: Any]])?.count == 1)
+    }
+}
