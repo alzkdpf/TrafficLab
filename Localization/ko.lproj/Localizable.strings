@@ -409,3 +409,7 @@
 "/etc/hosts changed outside TrafficLab. The profile is off." = "외부에서 /etc/hosts가 변경되어 프로필이 꺼졌습니다.";
 "{0} · Profile saved" = "{0} · 프로필 저장 완료";
 "Save Profile" = "프로필 저장";
+"Allowed Browser Origin" = "허용할 브라우저 Origin";
+"Allow Credentialed Requests" = "인증 정보가 포함된 요청 허용";
+"Enter an exact HTTP(S) origin without a path, such as https://app.example.test." = "https://app.example.test처럼 경로가 없는 정확한 HTTP(S) Origin을 입력하세요.";
+"Applies to the replacement response. The server still handles CORS preflight." = "변조 응답에 적용합니다. CORS 사전 요청은 서버가 처리합니다.";

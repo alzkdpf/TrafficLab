@@ -31,6 +31,16 @@ struct ResponseOverride: Codable, Identifiable {
     let host: String
     let method: String
     var capturedOrigin: CapturedOrigin?
+    var corsAllowedOrigin: String?
+    var corsAllowsCredentials: Bool?
+
+    static func validCORSOrigin(_ value: String) -> Bool {
+        guard value.utf8.count <= 300, !value.contains(where: \.isWhitespace),
+              value.range(of: #"^https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?$"#,
+                          options: .regularExpression) != nil,
+              let url = URLComponents(string: value), let host = url.host, !host.isEmpty else { return false }
+        return url.port.map { (1...65535).contains($0) } ?? true
+    }
     var pattern: String
     var status: Int
     var body: String
@@ -95,6 +105,17 @@ struct ResponseOverride: Codable, Identifiable {
             let origin = CapturedOrigin(scheme: scheme, port: url.port ?? (scheme == "https" ? 443 : 80))
             guard origin.valid else { return nil }
             capturedOrigin = origin
+            let requestOrigins = flow.requestHeaders.filter { $0.count == 2 && $0[0].lowercased() == "origin" }
+            let allowed = flow.responseHeaders.filter { $0.count == 2 && $0[0].lowercased() == "access-control-allow-origin" }
+            if requestOrigins.count == 1, allowed.count == 1,
+               let value = requestOrigins.first?[1], Self.validCORSOrigin(value),
+               let allowedValue = allowed.first?[1], allowedValue == value || allowedValue == "*" {
+                corsAllowedOrigin = value
+                let credentials = flow.responseHeaders.filter {
+                    $0.count == 2 && $0[0].lowercased() == "access-control-allow-credentials"
+                }
+                corsAllowsCredentials = allowedValue == value && credentials.map { $0[1] } == ["true"]
+            }
         }
         let path = url.percentEncodedPath.isEmpty ? "/" : url.percentEncodedPath
         name = String("\(flow.method) \(path)".prefix(180))
@@ -120,6 +141,7 @@ struct ResponseOverride: Codable, Identifiable {
             && (200...599).contains(status) && body.utf8.count <= 65536
             && ["application/json", "text/html", "text/plain"].contains(contentType)
             && capturedOrigin?.valid != false
+            && (corsAllowedOrigin.map(Self.validCORSOrigin) ?? true)
             && options.count <= Self.maximumAlternatives && options.allSatisfy(\.valid)
             && Set(options.map(\.id)).count == options.count
             && (selectedResponseID == nil || options.contains { $0.id == selectedResponseID })
@@ -153,6 +175,25 @@ struct ResponseOverrideEditor: View {
                     Text(L10n.text("Saving an enabled rule starts HTTP Proxy capture and includes this host in Inspect Domains. If needed, TrafficLab will ask you to trust its CA for HTTPS."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                TextField(L10n.text("Allowed Browser Origin"), text: Binding(
+                    get: { rule.corsAllowedOrigin ?? "" },
+                    set: { value in
+                        rule.corsAllowedOrigin = value.isEmpty ? nil : value
+                        if value.isEmpty { rule.corsAllowsCredentials = nil }
+                    }
+                ), prompt: Text("https://app.example.test"))
+                if let origin = rule.corsAllowedOrigin {
+                    if !ResponseOverride.validCORSOrigin(origin) {
+                        Text(L10n.text("Enter an exact HTTP(S) origin without a path, such as https://app.example.test."))
+                            .font(.caption).foregroundStyle(.red)
+                    }
+                    Toggle(L10n.text("Allow Credentialed Requests"), isOn: Binding(
+                        get: { rule.corsAllowsCredentials == true },
+                        set: { rule.corsAllowsCredentials = $0 }
+                    ))
+                }
+                Text(L10n.text("Applies to the replacement response. The server still handles CORS preflight."))
+                    .font(.caption).foregroundStyle(.secondary)
                 TextField(L10n.text("Path and Query Regex"), text: $rule.pattern)
                     .font(.body.monospaced())
                     .textFieldStyle(.roundedBorder)

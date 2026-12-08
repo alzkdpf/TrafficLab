@@ -93,8 +93,15 @@ def response_overrides():
                             or type(origin.get("port")) is not int or not 1 <= origin["port"] <= 65535):
                         continue
                     origin = (origin["scheme"], origin["port"])
+                cors_origin = rule.get("corsAllowedOrigin")
+                if cors_origin is not None and (
+                    not isinstance(cors_origin, str) or len(cors_origin) > 300
+                    or re.fullmatch(r"https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", cors_origin) is None
+                ):
+                    cors_origin = None
                 _override_rules.append((rule["host"], rule["method"], regex.compile(rule["pattern"]),
-                                        status, profile, payload, identifier, origin))
+                                        status, profile, payload, identifier, origin,
+                                        cors_origin, rule.get("corsAllowsCredentials") is True))
             except (KeyError, ValueError, TypeError, AttributeError, regex.error):
                 print("TLOVERRIDEERROR A response override rule has an invalid pattern or value.", flush=True)
     except (OSError, ValueError):
@@ -109,7 +116,7 @@ def override_response(flow):
     if not in_capture_scope(host) or len(request.path) > 8192:
         return False
     local_target = host in LOOPBACK or route.get("host") in LOOPBACK
-    for rule_host, method, pattern, status, media_type, payload, identifier, origin in response_overrides():
+    for rule_host, method, pattern, status, media_type, payload, identifier, origin, cors_origin, credentials in response_overrides():
         if host != rule_host or request.method != method:
             continue
         if origin is None:
@@ -124,9 +131,14 @@ def override_response(flow):
         if matched is None:
             continue
         body_bytes = b"" if request.method == "HEAD" or status in {204, 205, 304} else payload
-        flow.response = http.Response.make(status, body_bytes, {
-            "Content-Type": media_type + "; charset=utf-8", "Cache-Control": "no-store",
-        })
+        headers = {"Content-Type": media_type + "; charset=utf-8", "Cache-Control": "no-store"}
+        if cors_origin is not None:
+            headers["Vary"] = "Origin"
+            if request.headers.get_all("Origin") == [cors_origin]:
+                headers["Access-Control-Allow-Origin"] = cors_origin
+                if credentials:
+                    headers["Access-Control-Allow-Credentials"] = "true"
+        flow.response = http.Response.make(status, body_bytes, headers)
         flow.metadata["trafficlab_response_override_id"] = identifier
         return True
     return False

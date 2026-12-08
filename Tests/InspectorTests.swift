@@ -657,6 +657,31 @@ extension InspectorTests {
 }
 
 extension InspectorTests {
+    @Test func responseOverrideOnlySeedsCORSFromMatchingBrowserOrigin() throws {
+        var event = sample
+        let origin = "https://app.example.test:8443"
+        event["requestHeaders"] = [["Origin", origin]]
+        event["responseHeaders"] = [["Access-Control-Allow-Origin", origin],
+                                    ["Access-Control-Allow-Credentials", "true"]]
+        func draft() throws -> ResponseOverride {
+            let flow = try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: event))
+            return try #require(ResponseOverride(flow: flow, bindToOrigin: true))
+        }
+        let original = try draft()
+        #expect(original.corsAllowedOrigin == origin)
+        #expect(original.corsAllowsCredentials == true)
+        event["responseHeaders"] = [["Access-Control-Allow-Origin", "*"],
+                                    ["Access-Control-Allow-Credentials", "true"]]
+        let wildcard = try draft()
+        #expect(wildcard.corsAllowedOrigin == origin)
+        #expect(wildcard.corsAllowsCredentials == false)
+        event["responseHeaders"] = [["Access-Control-Allow-Origin", "https://different.example.test"]]
+        #expect(try draft().corsAllowedOrigin == nil)
+        #expect(!ResponseOverride.validCORSOrigin("*"))
+        #expect(!ResponseOverride.validCORSOrigin(origin + "\n"))
+        #expect(!ResponseOverride.validCORSOrigin(origin + "/path"))
+    }
+
     @Test @MainActor func desktopOverrideKeepsCapturedHTTPSOriginWithoutHostsProfile() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
