@@ -16,6 +16,12 @@ extension CapturedFlow {
         return Self.requestArguments(url: url, method: method, headers: requestHeaders, body: requestBody)
     }
 
+    var curlCommand: String? {
+        curlArguments.map { args in
+            "curl " + args.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+        }
+    }
+
     static func requestArguments(url: String, method: String, headers: [[String]], body: String) -> [String]? {
         let token = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~")
         guard let target = URLComponents(string: url), ["http", "https"].contains(target.scheme?.lowercased()),
@@ -24,10 +30,15 @@ extension CapturedFlow {
               !method.isEmpty, method.unicodeScalars.allSatisfy(token.contains), !body.contains("\0")
         else { return nil }
         let omitted = Set(["host", "content-length", "transfer-encoding", "connection", "proxy-connection",
-                           "content-encoding", "expect", "upgrade", "trailer", "te", "keep-alive"])
-        var args = ["-q", "--max-time", "30", "--globoff", "--request", method, "--url", url]
+                           "content-encoding", "accept-encoding", "expect", "upgrade", "trailer", "te", "keep-alive"])
+        // Let curl advertise only the encodings it can decode on this machine.
+        var args = ["-q", "--max-time", "30", "--globoff", "--compressed"]
+        if method == "HEAD", body.isEmpty { args.append("--head") }
+        else { args += ["--request", method] }
+        args += ["--url", url]
         for header in headers where header.count == 2 {
-            guard header[1] != "[redacted]", !header[0].hasPrefix(":"),
+            guard header[1] != "[redacted]", !header[0].isEmpty,
+                  header[0].unicodeScalars.allSatisfy(token.contains),
                   !omitted.contains(header[0].lowercased()),
                   !header.joined().contains(where: { $0.isNewline || $0 == "\0" }) else { continue }
             args += ["--header", header[0] + ": " + header[1]]
@@ -39,8 +50,7 @@ extension CapturedFlow {
 
 extension AppModel {
     func copyCurl(_ flow: CapturedFlow) {
-        guard let args = flow.curlArguments else { return }
-        let command = (["curl"] + args).map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+        guard let command = flow.curlCommand else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(command, forType: .string)
         status = L10n.text("Copied the cURL command.")

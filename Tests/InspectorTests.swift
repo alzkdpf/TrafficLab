@@ -168,6 +168,24 @@ struct InspectorTests {
         #expect(profile.testURL?.absoluteString == "https://api.example.test")
     }
 
+    @Test func curlNegotiatesDecodableCompressionAndPreservesRequestData() throws {
+        let args = try #require(CapturedFlow.requestArguments(
+            url: "https://example.test/?item=1&view=full", method: "POST",
+            headers: [["AcCePt-EnCoDiNg", "gzip, deflate, br, zstd"],
+                      ["Content-Type", "application/json"], ["Cookie", "[redacted]"],
+                      ["@invalid", "ignored"]], body: "{\"note\":\"it's valid\"}"))
+        #expect(args.first == "-q")
+        #expect(args.contains("--compressed"))
+        #expect(!args.contains { $0.lowercased().hasPrefix("accept-encoding:") })
+        #expect(args.contains("Content-Type: application/json"))
+        #expect(!args.contains { $0.hasPrefix("@") || $0.hasPrefix("Cookie:") })
+        #expect(args.suffix(2) == ["--data-raw", "{\"note\":\"it's valid\"}"])
+        let head = try #require(CapturedFlow.requestArguments(
+            url: "https://example.test/", method: "HEAD", headers: [], body: ""))
+        #expect(head.contains("--head"))
+        #expect(!head.contains("--request"))
+    }
+
     @Test func testSimulatorSelectsAnAvailableBootedPhone() throws {
         let devices = Data("""
         {"devices":{
