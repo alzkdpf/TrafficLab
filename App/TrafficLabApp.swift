@@ -513,13 +513,14 @@ struct MainView: View {
                                     set: { enabled in
                                         var edited = rule
                                         edited.enabled = enabled
-                                        do { try model.saveResponseOverride(edited) }
+                                        do { try saveResponseOverrideFromMenu(edited) }
                                         catch { model.alert = error.localizedDescription }
                                     }
                                 ))
                                 .lineLimit(1)
                                 Spacer()
                                 Menu {
+                                    responseChoiceMenu(rule)
                                     Button(L10n.text("View Matching Requests")) { showOverriddenCalls(rule: rule.id) }
                                     Button(L10n.text("Edit…")) {
                                         showResponseOverrides = false
@@ -537,7 +538,7 @@ struct MainView: View {
                     }
                 }.frame(maxHeight: 240)
             }
-            Text(L10n.text("Applies to loopback and development domains in the active Hosts profile. The earliest saved matching rule wins."))
+            Text(L10n.text("Rules made from captured requests keep the original scheme, host, and port. The earliest saved matching rule wins."))
                 .font(.caption).foregroundStyle(.secondary)
         }.padding(16).frame(width: 330, alignment: .leading)
     }
@@ -664,14 +665,35 @@ struct MainView: View {
         }
     }
 
+    @ViewBuilder private func responseChoiceMenu(_ rule: ResponseOverride) -> some View {
+        if let choices = rule.alternatives, !choices.isEmpty {
+            Picker(L10n.text("Selected Response"), selection: Binding(
+                get: { rule.selectedResponseID },
+                set: { id in
+                    var edited = rule
+                    edited.selectedResponseID = id
+                    do { try saveResponseOverrideFromMenu(edited) }
+                    catch { model.alert = error.localizedDescription }
+                }
+            )) {
+                let title = L10n.text("Default Response")
+                Text(rule.primaryResponseDisabled == true ? L10n.text("{0} · Disabled", title) : title).tag(nil as UUID?)
+                ForEach(choices) { choice in
+                    Text(choice.enabled ? choice.name : L10n.text("{0} · Disabled", choice.name)).tag(Optional(choice.id))
+                }
+            }
+        }
+    }
+
     @ViewBuilder private func flowActions(_ flow: CapturedFlow) -> some View {
         if let id = flow.responseOverrideID,
            let rule = model.responseOverrides.first(where: { $0.id == id }) {
             Button(L10n.text("Edit Response Override…")) { editingResponseOverride = rule }
+            responseChoiceMenu(rule)
             Button(rule.enabled ? L10n.text("Disable Response Override") : L10n.text("Enable Response Override")) {
                 var edited = rule
                 edited.enabled.toggle()
-                do { try model.saveResponseOverride(edited) }
+                do { try saveResponseOverrideFromMenu(edited) }
                 catch { model.alert = error.localizedDescription }
             }
             Button(L10n.text("Show Requests from This Rule")) { showOverriddenCalls(rule: id) }
@@ -696,17 +718,34 @@ struct MainView: View {
         Button(L10n.text("Retry…")) { retryFlow = flow }.disabled(flow.curlArguments == nil || !model.replayAvailable)
     }
 
+    private func saveResponseOverrideFromMenu(_ rule: ResponseOverride) throws {
+        let previous = model.responseOverrides.first { $0.id == rule.id }
+        try model.saveDesktopResponseOverride(rule)
+        guard let origin = rule.capturedOrigin, rule.enabled, rule.selectedResponse.enabled,
+              previous?.enabled != true || previous?.selectedResponse.enabled != true || !model.replayAvailable else { return }
+
+        Task {
+            guard await model.prepareProxyCapture() else { return }
+            model.status = L10n.text("Response override ready · Reload the request in Capture Chrome.")
+            guard origin.scheme == "https",
+                  let url = model.activeCA, let certificate = CaptureCertificateTrust(url: url) else { return }
+            let trusted = await Task.detached { certificate.isTrustedForSSL() }.value
+            guard !trusted, model.activeCA == url, model.replayAvailable,
+                  model.responseOverrides.contains(where: {
+                      $0.id == rule.id && $0.enabled && $0.selectedResponse.enabled
+                  }) else { return }
+            model.status = L10n.text("Response override saved · Trust the capture CA to inspect HTTPS.")
+            certificateToTrust = certificate
+        }
+    }
+
     private func openResponseOverride(for flow: CapturedFlow) {
         guard !model.usesLocalCapture else {
             model.alert = L10n.text("Switch to HTTP Proxy capture to create a response override.")
             return
         }
-        guard let draft = ResponseOverride(flow: flow) else {
+        guard let draft = ResponseOverride(flow: flow, bindToOrigin: true) else {
             model.alert = L10n.text("Select a captured HTTP request with a supported method to create a response override.")
-            return
-        }
-        guard model.canOverrideResponse(draft.host) else {
-            model.alert = L10n.text("Response overrides apply to loopback requests and development domains in the active Hosts profile. Add {0} to a Hosts profile pointing at a local server, or select a loopback request.", draft.host)
             return
         }
         editingResponseOverride = draft
@@ -789,7 +828,8 @@ struct MainView: View {
 
     @ViewBuilder private var inspector: some View {
         if let rule = editingResponseOverride {
-            ResponseOverrideEditor(model: model, close: { editingResponseOverride = nil }, rule: rule)
+            ResponseOverrideEditor(model: model, close: { editingResponseOverride = nil },
+                                   save: saveResponseOverrideFromMenu, rule: rule)
                 .id(rule.id)
         } else if let flow = model.selectedFlow {
             VStack(alignment: .leading, spacing: 12) {

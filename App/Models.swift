@@ -207,18 +207,37 @@ final class AppModel: ObservableObject {
     }
 
     func includeSimulatorHost(_ host: String) -> Bool {
-        let host = host.lowercased()
-        guard project == nil, let patterns = Self.parseCaptureDomains(captureDomains),
-              !patterns.isEmpty else { return true }
-        if activeHostsProfile?.routes[host] != nil || patterns.contains(where: { pattern in
-            pattern.hasPrefix("*.") ? host.hasSuffix(pattern.dropFirst()) : host == pattern
-        }) { return true }
-        guard Self.parseCaptureDomains(host) == [host], patterns.count < 100 else {
-            alert = L10n.text("Add {0} to Inspect Domains or clear the list, then try again.", host)
+        do {
+            if let domains = try inspectionDomainsIncluding(host) { captureDomains = domains }
+            return true
+        } catch {
+            alert = error.localizedDescription
             return false
         }
-        captureDomains = (patterns + [host]).joined(separator: ", ")
-        return true
+    }
+
+    private func inspectionDomainsIncluding(_ hostname: String) throws -> String? {
+        let host = hostname.lowercased()
+        guard project == nil else { return nil }
+        if let patterns = Self.parseCaptureDomains(captureDomains) {
+            if patterns.isEmpty || activeHostsProfile?.routes[host] != nil || patterns.contains(where: { pattern in
+                pattern.hasPrefix("*.") ? host.hasSuffix(pattern.dropFirst()) : host == pattern
+            }) { return nil }
+            if Self.parseCaptureDomains(host) == [host], patterns.count < 100 {
+                return (patterns + [host]).joined(separator: ", ")
+            }
+        }
+        throw NSError(domain: "TrafficLab.InspectDomains", code: 1, userInfo: [
+            NSLocalizedDescriptionKey: L10n.text("Add {0} to Inspect Domains or clear the list, then try again.", host)
+        ])
+    }
+
+    func saveDesktopResponseOverride(_ rule: ResponseOverride) throws {
+        let domains = if rule.enabled && rule.selectedResponse.enabled && rule.capturedOrigin != nil {
+            try inspectionDomainsIncluding(rule.host)
+        } else { nil as String? }
+        try saveResponseOverride(rule)
+        if let domains { captureDomains = domains }
     }
 
     func waitForSimulatorFlow(host: String, since timestamp: Double) async -> CapturedFlow? {
@@ -297,7 +316,8 @@ final class AppModel: ObservableObject {
     }
 
     func saveResponseOverride(_ rule: ResponseOverride) throws {
-        guard rule.valid, canOverrideResponse(rule.host) || !rule.enabled else {
+        let allowedTarget = !usesLocalCapture && (rule.capturedOrigin != nil || canOverrideResponse(rule.host))
+        guard rule.valid, allowedTarget || !rule.enabled else {
             throw CocoaError(.validationMissingMandatoryProperty)
         }
         var rules = responseOverrides
@@ -498,7 +518,7 @@ final class AppModel: ObservableObject {
         let offset = min(matched.count, max(0, args["offset"] as? Int ?? 0))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.9", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.10", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]

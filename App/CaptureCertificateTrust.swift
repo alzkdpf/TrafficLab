@@ -19,6 +19,15 @@ struct CaptureCertificateTrust: Identifiable {
         id = SHA256.hash(data: der).map { String(format: "%02X", $0) }.joined(separator: ":")
     }
 
+    func isTrustedForSSL() -> Bool {
+        guard let certificate = SecCertificateCreateWithData(nil, certificateDER as CFData) else { return false }
+        var trust: SecTrust?
+        guard SecTrustCreateWithCertificates(certificate, SecPolicyCreateSSL(true, nil), &trust) == errSecSuccess,
+              let trust else { return false }
+        SecTrustSetNetworkFetchAllowed(trust, false)
+        return SecTrustEvaluateWithError(trust, nil)
+    }
+
     func install() throws {
         let files = FileManager.default
         let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

@@ -278,7 +278,7 @@
 "Edit…" = "편집…";
 "Delete" = "삭제";
 "Rule Actions" = "규칙 작업";
-"Applies to loopback and development domains in the active Hosts profile. The earliest saved matching rule wins." = "루프백과 활성 Hosts 프로필의 개발 도메인에 적용합니다. 여러 규칙이 일치하면 먼저 저장된 규칙을 사용합니다.";
+"Rules made from captured requests keep the original scheme, host, and port. The earliest saved matching rule wins." = "캡처된 요청에서 만든 규칙은 기존 프로토콜, 호스트, 포트를 사용합니다. 여러 규칙이 일치하면 먼저 저장된 규칙을 사용합니다.";
 "No Overridden Requests to Show" = "표시할 변조 호출이 없습니다";
 "No Requests Captured" = "수집된 호출이 없습니다";
 "Start capture and send a request that matches a rule." = "캡처를 시작하고 규칙에 맞는 호출을 보내세요.";
@@ -376,3 +376,16 @@
 "Switch to HTTP Proxy capture to create a response override." = "응답 변조 규칙을 만들려면 HTTP 프록시 캡처 방식으로 전환하세요.";
 "Select a captured HTTP request with a supported method to create a response override." = "응답 변조 규칙을 만들려면 지원되는 메서드의 HTTP 요청을 선택하세요.";
 "Response overrides apply to loopback requests and development domains in the active Hosts profile. Add {0} to a Hosts profile pointing at a local server, or select a loopback request." = "응답 변조는 루프백 요청과 활성 Hosts 프로필의 개발 도메인에 적용됩니다. {0}을(를) 로컬 서버에 연결하는 Hosts 프로필에 추가하거나 루프백 요청을 선택하세요.";
+"Default Response" = "기본 응답";
+"Response {0}" = "응답 {0}";
+"Selected Response" = "선택한 응답";
+"{0} · Disabled" = "{0} · 비활성";
+"Add Response" = "응답 추가";
+"Remove Response" = "응답 제거";
+"Response Name" = "응답 이름";
+"Enable Selected Response" = "선택한 응답 활성화";
+"This rule is skipped while the selected response is disabled." = "선택한 응답이 비활성화된 동안 이 규칙을 건너뜁니다.";
+"HTTPS overrides require this domain to be inspected and the capture CA to be trusted." = "HTTPS 대체 응답을 사용하려면 이 도메인이 검사 대상이어야 하고, 클라이언트가 캡처 CA를 신뢰해야 합니다.";
+"Saving an enabled rule starts HTTP Proxy capture and includes this host in Inspect Domains. If needed, TrafficLab will ask you to trust its CA for HTTPS." = "활성 규칙을 저장하면 HTTP 프록시 캡처를 시작하고 이 호스트를 검사 대상에 포함합니다. HTTPS 검사에 필요한 경우 캡처 CA 신뢰를 요청합니다.";
+"Response override ready · Reload the request in Capture Chrome." = "응답 변조 준비 완료 · 캡처용 Chrome에서 요청을 다시 보내세요.";
+"Response override saved · Trust the capture CA to inspect HTTPS." = "응답 변조 규칙 저장 완료 · HTTPS를 검사하려면 캡처 CA를 신뢰하세요.";

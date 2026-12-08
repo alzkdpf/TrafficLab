@@ -66,16 +66,35 @@ def response_overrides():
             if not isinstance(rule, dict) or not rule.get("enabled"):
                 continue
             try:
-                status = rule["status"]
-                profile = rule["contentType"]
-                payload = rule["body"].encode("utf-8")
+                selected = rule.get("selectedResponseID")
+                if selected is None:
+                    if rule.get("primaryResponseDisabled"):
+                        continue
+                    response = rule
+                else:
+                    options = rule.get("alternatives") or []
+                    if not isinstance(options, list):
+                        continue
+                    response = next((item for item in options[:15] if isinstance(item, dict)
+                                     and item.get("id") == selected), None)
+                    if response is None or not response.get("enabled"):
+                        continue
+                status = response["status"]
+                profile = response["contentType"]
+                payload = response["body"].encode("utf-8")
                 if not isinstance(status, int) or not 200 <= status <= 599 or len(payload) > BODY_LIMIT:
                     continue
                 if profile not in {"application/json", "text/html", "text/plain"} or len(rule["pattern"]) > 2048:
                     continue
                 identifier = str(uuid.UUID(rule["id"]))
+                origin = rule.get("capturedOrigin")
+                if origin is not None:
+                    if (not isinstance(origin, dict) or origin.get("scheme") not in {"http", "https"}
+                            or type(origin.get("port")) is not int or not 1 <= origin["port"] <= 65535):
+                        continue
+                    origin = (origin["scheme"], origin["port"])
                 _override_rules.append((rule["host"], rule["method"], regex.compile(rule["pattern"]),
-                                        status, profile, payload, identifier))
+                                        status, profile, payload, identifier, origin))
             except (KeyError, ValueError, TypeError, AttributeError, regex.error):
                 print("TLOVERRIDEERROR A response override rule has an invalid pattern or value.", flush=True)
     except (OSError, ValueError):
@@ -87,11 +106,16 @@ def override_response(flow):
     request = flow.request
     host = request.host.lower().strip("[]")
     route = HOST_ROUTES.get(host, {})
-    if ((host not in LOOPBACK and route.get("host") not in LOOPBACK)
-            or not in_capture_scope(host) or len(request.path) > 8192):
+    if not in_capture_scope(host) or len(request.path) > 8192:
         return False
-    for rule_host, method, pattern, status, media_type, payload, identifier in response_overrides():
+    local_target = host in LOOPBACK or route.get("host") in LOOPBACK
+    for rule_host, method, pattern, status, media_type, payload, identifier, origin in response_overrides():
         if host != rule_host or request.method != method:
+            continue
+        if origin is None:
+            if not local_target:
+                continue
+        elif origin != (request.scheme, request.port):
             continue
         try:
             matched = pattern.fullmatch(request.path, timeout=0.005)

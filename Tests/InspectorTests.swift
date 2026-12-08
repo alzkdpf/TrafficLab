@@ -475,3 +475,65 @@ extension InspectorTests {
         #expect(model.query == "orders")
     }
 }
+
+extension InspectorTests {
+    @Test func responseOverrideChoicesPreserveOldRulesAndKeepBodiesIndependent() throws {
+        let flow = try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: sample))
+        var rule = try #require(ResponseOverride(flow: flow))
+        rule.body = "default body"
+        let oldStyle = try JSONEncoder().encode(rule)
+        rule = try JSONDecoder().decode(ResponseOverride.self, from: oldStyle)
+        #expect(rule.selectedResponse.body == "default body")
+        #expect(rule.selectedResponse.enabled)
+
+        rule.addAlternative()
+        let alternative = try #require(rule.selectedResponseID)
+        rule.selectedResponse.status = 429
+        rule.selectedResponse.body = "alternate body"
+        rule.selectedResponse.enabled = false
+        #expect(rule.valid)
+        #expect(rule.body == "default body")
+
+        let restored = try JSONDecoder().decode(ResponseOverride.self, from: JSONEncoder().encode(rule))
+        #expect(restored.selectedResponseID == alternative)
+        #expect(restored.selectedResponse.body == "alternate body")
+        #expect(!restored.selectedResponse.enabled)
+
+        rule.removeSelectedAlternative()
+        #expect(rule.selectedResponseID == nil)
+        #expect(rule.selectedResponse.body == "default body")
+    }
+}
+
+extension InspectorTests {
+    @Test @MainActor func desktopOverrideKeepsCapturedHTTPSOriginWithoutHostsProfile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(storageDirectory: folder)
+        var event = sample
+        event["url"] = "https://api.dev.example.test:8443/orders"
+        let flow = try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: event))
+        let draft = try #require(ResponseOverride(flow: flow, bindToOrigin: true))
+        #expect(!model.canOverrideResponse(draft.host))
+        #expect(draft.capturedOrigin?.scheme == "https")
+        #expect(draft.capturedOrigin?.port == 8443)
+        model.captureDomains = "other.example.test"
+        var disabled = draft
+        disabled.enabled = false
+        try model.saveDesktopResponseOverride(disabled)
+        #expect(model.captureDomains == "other.example.test")
+
+        try model.saveDesktopResponseOverride(draft)
+        #expect(AppModel.parseCaptureDomains(model.captureDomains) == ["api.dev.example.test", "other.example.test"])
+        #expect(model.responseOverrides.first?.host == "api.dev.example.test")
+
+        model.captureDomains = "*.dev.example.test"
+        try model.saveDesktopResponseOverride(draft)
+        #expect(model.captureDomains == "*.dev.example.test")
+
+        model.captureDomains = ""
+        try model.saveDesktopResponseOverride(draft)
+        #expect(model.captureDomains.isEmpty)
+        #expect(ResponseOverride(flow: flow)?.capturedOrigin == nil)
+    }
+}
