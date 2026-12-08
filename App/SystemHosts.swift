@@ -80,9 +80,50 @@ enum SystemHosts {
         case alreadyApplied
     }
 
+    static func profileIsApplied(_ profile: String, in current: String) -> Bool {
+        guard let expected = try? replacingManagedBlock(in: current, with: profile) else { return false }
+        return expected.utf8.elementsEqual(current.utf8)
+    }
+
     @discardableResult
     static func apply(profile: String?) async throws -> ApplyResult {
-        try await apply(profile: profile, to: file, write: writeWithAuthorization)
+        try await apply(profile: profile, to: file) { original, updated in
+            let wroteDirectly = try await Task.detached(priority: .userInitiated) {
+                try writeIfAccessible(to: file, original: original, updated: updated)
+            }.value
+            if wroteDirectly {
+                let flush = Process()
+                flush.executableURL = URL(fileURLWithPath: "/usr/bin/dscacheutil")
+                flush.arguments = ["-flushcache"]
+                flush.standardOutput = FileHandle.nullDevice
+                flush.standardError = FileHandle.nullDevice
+                try? flush.run()
+            } else {
+                try await writeWithAuthorization(original: original, updated: updated)
+            }
+        }
+    }
+
+    // Only an access failure at open may trigger elevation. Once a handle is
+    // open, preserve the original error instead of retrying a partial write.
+    static func writeIfAccessible(to target: URL, original: Data, updated: Data) throws -> Bool {
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forUpdating: target)
+        } catch let error as NSError where
+            (error.domain == NSCocoaErrorDomain && [NSFileReadNoPermissionError, NSFileWriteNoPermissionError].contains(error.code))
+            || (error.domain == NSPOSIXErrorDomain && [Int(EACCES), Int(EPERM)].contains(error.code)) {
+            return false
+        }
+        defer { try? handle.close() }
+        guard (try handle.read(upToCount: maximumBytes + 1) ?? Data()) == original else {
+            throw failure(L10n.text("Another app changed /etc/hosts. Save again."))
+        }
+        try handle.seek(toOffset: 0)
+        try handle.write(contentsOf: updated)
+        try handle.truncate(atOffset: UInt64(updated.count))
+        try handle.synchronize()
+        return true
     }
 
     static func apply(profile: String?, to target: URL,

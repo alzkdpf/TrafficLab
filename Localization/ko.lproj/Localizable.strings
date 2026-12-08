@@ -403,3 +403,9 @@
 "/etc/hosts contains different content after the update. Reopen the Hosts profile and check for concurrent changes." = "적용 후 /etc/hosts의 내용이 달라졌습니다. Hosts 프로필을 다시 열고 다른 도구가 파일을 변경했는지 확인하세요.";
 "The administrator command could not verify its write to /etc/hosts. Check the file permissions or device policy." = "관리자 명령에서 /etc/hosts에 기록한 내용을 확인하지 못했습니다. 파일 권한이나 기기 관리 정책을 확인하세요.";
 "The administrator command did not confirm the /etc/hosts update." = "관리자 명령이 /etc/hosts 변경을 확인하지 못했습니다.";
+"Use the switches to apply or remove a profile. Only one profile can be active. Ports apply only to the TrafficLab proxy." = "스위치로 프로필을 적용하거나 해제합니다. 한 번에 하나의 프로필을 적용할 수 있으며 포트는 TrafficLab 프록시에만 적용됩니다.";
+"Apply or remove this Hosts profile" = "이 Hosts 프로필 적용 또는 해제";
+"Remove Remaining Hosts Entries" = "남은 Hosts 항목 제거";
+"/etc/hosts changed outside TrafficLab. The profile is off." = "외부에서 /etc/hosts가 변경되어 프로필이 꺼졌습니다.";
+"{0} · Profile saved" = "{0} · 프로필 저장 완료";
+"Save Profile" = "프로필 저장";

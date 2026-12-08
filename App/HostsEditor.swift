@@ -15,7 +15,7 @@ struct HostsEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("Hosts Profiles")).font(.title2)
-            Text(L10n.text("Save and Apply updates /etc/hosts. In ‘127.0.0.1:3000 app.example.test’, the port applies only to the TrafficLab proxy."))
+            Text(L10n.text("Use the switches to apply or remove a profile. Only one profile can be active. Ports apply only to the TrafficLab proxy."))
                 .font(.callout).foregroundStyle(.secondary)
             HStack {
                 Button(L10n.text("Import System Hosts")) { addFromSystem() }
@@ -27,7 +27,24 @@ struct HostsEditor: View {
             }.disabled(!loaded)
             HSplitView {
                 List(selection: $selected) {
-                    ForEach(profiles) { profile in Text(profile.name).tag(profile.id) }
+                    ForEach(profiles) { profile in
+                        HStack {
+                            Text(profile.name).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Toggle(profile.name, isOn: Binding(
+                                get: { model.activeHostsProfile?.id == profile.id },
+                                set: { enabled in
+                                    if enabled { apply(profile) }
+                                    else { removeSystemProfile() }
+                                }
+                            ))
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .help(L10n.text("Apply or remove this Hosts profile"))
+                        }
+                        .tag(profile.id)
+                    }
                 }.frame(minWidth: 175, idealWidth: 200, maxWidth: 260)
                 if let index = profiles.firstIndex(where: { $0.id == selected }) {
                     VStack {
@@ -56,22 +73,31 @@ struct HostsEditor: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button(L10n.text("Close")) { dismiss() }
-                if hasSystemProfile || model.activeHostsProfile != nil {
-                    Button(L10n.text("Unapply")) { removeSystemProfile() }.disabled(applying)
+                if hasSystemProfile && model.activeHostsProfile == nil {
+                    Button(L10n.text("Remove Remaining Hosts Entries")) { removeSystemProfile() }
                 }
-                Button(applying ? L10n.text("Applying…") : L10n.text("Save and Apply")) { save() }
+                let editingActive = selected != nil && selected == model.activeHostsProfile?.id
+                Button(applying ? L10n.text("Applying…") : L10n.text(editingActive ? "Save and Apply" : "Save Profile")) {
+                    saveSelected()
+                }
                     .keyboardShortcut("s").disabled(!loaded || applying || selected == nil)
             }
         }.padding(20).frame(width: 760, height: 520).disabled(applying).interactiveDismissDisabled(applying)
-            .onChange(of: selected) { _, _ in feedback = ""; hasError = false }
+            .task {
+                while !Task.isCancelled {
+                    if loaded && !applying { refreshSystemState() }
+                    do { try await Task.sleep(for: .seconds(1)) }
+                    catch { return }
+                }
+            }
             .onAppear {
                 do {
                     if FileManager.default.fileExists(atPath: store.path) {
                         profiles = try JSONDecoder().decode([HostsProfile].self, from: Data(contentsOf: store))
                     }
                     selected = model.activeHostsProfile?.id ?? profiles.first?.id
-                    hasSystemProfile = SystemHosts.hasManagedBlock()
                     loaded = true
+                    refreshSystemState()
                 } catch { hasError = true; feedback = L10n.text("Could not read profiles · {0}", error.localizedDescription) }
             }
     }
@@ -85,33 +111,33 @@ struct HostsEditor: View {
         } catch { hasError = true; feedback = L10n.text("Could not read hosts · {0}", error.localizedDescription) }
     }
 
-    private func save() {
-        feedback = ""
-        hasError = false
+    private func refreshSystemState() {
+        hasSystemProfile = SystemHosts.hasManagedBlock()
+        guard let active = model.activeHostsProfile,
+              let current = try? String(contentsOf: SystemHosts.file, encoding: .utf8),
+              !SystemHosts.profileIsApplied(active.contents, in: current) else { return }
+        model.applyHostsProfile(nil)
+        hasError = true
+        feedback = L10n.text("/etc/hosts changed outside TrafficLab. The profile is off.")
+    }
+
+    private func persistProfiles() throws {
         guard profiles.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
-            hasError = true
-            feedback = L10n.text("Enter a name for every profile.")
-            return
+            throw NSError(domain: "TrafficLab.HostsProfiles", code: 1,
+                          userInfo: [NSLocalizedDescriptionKey: L10n.text("Enter a name for every profile.")])
         }
+        try JSONEncoder().encode(profiles).write(to: store, options: .atomic)
+    }
+
+    private func saveSelected() {
         guard let profile = profiles.first(where: { $0.id == selected }) else { return }
-        applying = true
-        Task {
-            defer { applying = false }
+        if model.activeHostsProfile?.id == profile.id {
+            apply(profile)
+        } else {
             do {
-                let data = try JSONEncoder().encode(profiles)
-                let result = try await SystemHosts.apply(profile: profile.contents)
-                hasSystemProfile = SystemHosts.hasManagedBlock()
-                model.applyHostsProfile(profile)
-                do {
-                    try data.write(to: store, options: .atomic)
-                    feedback = switch result {
-                    case .updated: L10n.text("{0} · Applied and verified in /etc/hosts", profile.name)
-                    case .alreadyApplied: L10n.text("{0} · Matching entries already present in /etc/hosts", profile.name)
-                    }
-                } catch {
-                    hasError = true
-                    feedback = L10n.text("Updated /etc/hosts, but could not save the profile. {0}", error.localizedDescription)
-                }
+                try persistProfiles()
+                hasError = false
+                feedback = L10n.text("{0} · Profile saved", profile.name)
             } catch {
                 hasError = true
                 feedback = error.localizedDescription
@@ -119,7 +145,32 @@ struct HostsEditor: View {
         }
     }
 
+    private func apply(_ profile: HostsProfile) {
+        guard !applying else { return }
+        feedback = ""
+        hasError = false
+        applying = true
+        Task {
+            defer { applying = false }
+            do {
+                try persistProfiles()
+                let result = try await SystemHosts.apply(profile: profile.contents)
+                model.applyHostsProfile(profile)
+                hasSystemProfile = SystemHosts.hasManagedBlock()
+                feedback = switch result {
+                case .updated: L10n.text("{0} · Applied and verified in /etc/hosts", profile.name)
+                case .alreadyApplied: L10n.text("{0} · Matching entries already present in /etc/hosts", profile.name)
+                }
+            } catch {
+                refreshSystemState()
+                hasError = true
+                feedback = error.localizedDescription
+            }
+        }
+    }
+
     private func removeSystemProfile() {
+        guard !applying else { return }
         feedback = ""
         hasError = false
         applying = true
@@ -131,6 +182,7 @@ struct HostsEditor: View {
                 model.applyHostsProfile(nil)
                 feedback = L10n.text("Removed the profile from the system hosts file.")
             } catch {
+                refreshSystemState()
                 hasError = true
                 feedback = error.localizedDescription
             }

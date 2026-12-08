@@ -570,8 +570,11 @@ final class AppModel: ObservableObject {
         if storageDirectory == nil,
            let id = UserDefaults.standard.string(forKey: "activeHostsProfile"),
            let data = try? Data(contentsOf: hostsProfilesURL),
-           let profiles = try? JSONDecoder().decode([HostsProfile].self, from: data) {
-            activeHostsProfile = profiles.first { $0.id.uuidString == id }
+           let profiles = try? JSONDecoder().decode([HostsProfile].self, from: data),
+           let profile = profiles.first(where: { $0.id.uuidString == id }),
+           let current = try? String(contentsOf: SystemHosts.file, encoding: .utf8),
+           SystemHosts.profileIsApplied(profile.contents, in: current) {
+            activeHostsProfile = profile
         }
         if storageDirectory == nil {
             do { try SimulatorProxy.restoreInterruptedSession() }
@@ -780,7 +783,7 @@ final class AppModel: ObservableObject {
         let limit = min(200, max(1, args["limit"] as? Int ?? 50))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.13", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.14", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]

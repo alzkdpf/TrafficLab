@@ -2,7 +2,7 @@
 set -euo pipefail
 
 project_root="$(cd "$(dirname "$0")/.." && pwd)"
-output="${1:-$project_root/dist/TrafficLab-0.1.13-macOS-arm64.dmg}"
+output="${1:-$project_root/dist/TrafficLab-0.1.14-macOS-arm64.dmg}"
 if [[ "$(uname -m)" != arm64 ]]; then
     printf '%s\n' 'This installer build requires an Apple Silicon Mac.' >&2
     exit 1
@@ -41,6 +41,15 @@ rm -rf "$site/bin"
 # Dependency test suites and fixtures are unnecessary for the runtime installer.
 find "$resources/python" -type d \( -name test -o -name tests -o -name testdata \) -prune -exec rm -rf {} +
 find "$resources" -type d -name __pycache__ -prune -exec rm -rf {} +
+# Keep Python's interpreter and installed runtime dependencies. The app
+# does not build Python extensions, install packages, or launch IDLE.
+stdlib="$resources/python/lib/python3.14"
+rm -rf "$resources/python/include" "$stdlib/idlelib" "$stdlib/ensurepip" \
+    "$stdlib"/config-*-darwin "$site/pip" "$site"/pip-*.dist-info
+find "$resources/python/bin" -maxdepth 1 \
+    \( -name 'pip*' -o -name 'idle*' -o -name 'python*-config' \) -delete
+find "$resources/python/lib" -type f -name '*.a' -delete
+
 
 cat > "$resources/mitmdump" <<'LAUNCHER'
 #!/bin/sh

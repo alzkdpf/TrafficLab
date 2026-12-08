@@ -75,6 +75,36 @@ struct InspectorTests {
         }
     }
 
+    @Test func hostsSwitchUsesVerifiedOnAndOffStatesWithDirectWrites() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let baseline = "127.0.0.1 localhost\n"
+        let first = "127.0.0.1 first.example.test"
+        let second = "127.0.0.1 second.example.test"
+        try Data(baseline.utf8).write(to: file)
+
+        func apply(_ profile: String?) async throws -> String {
+            _ = try await SystemHosts.apply(profile: profile, to: file) { original, updated in
+                let written = try SystemHosts.writeIfAccessible(to: file, original: original, updated: updated)
+                #expect(written)
+            }
+            return try String(contentsOf: file, encoding: .utf8)
+        }
+
+        let firstApplied = try await apply(first)
+        #expect(SystemHosts.profileIsApplied(first, in: firstApplied))
+        let secondApplied = try await apply(second)
+        #expect(!SystemHosts.profileIsApplied(first, in: secondApplied))
+        #expect(SystemHosts.profileIsApplied(second, in: secondApplied))
+        #expect(!SystemHosts.profileIsApplied(second, in: baseline))
+        #expect(try await apply(nil) == baseline)
+
+        #expect(throws: (any Error).self) {
+            try SystemHosts.writeIfAccessible(to: file, original: Data(), updated: Data("unexpected".utf8))
+        }
+        #expect(try String(contentsOf: file, encoding: .utf8) == baseline)
+    }
+
     @Test func systemHostsVerifiesTheFileAfterTheWriterReportsSuccess() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
