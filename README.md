@@ -22,6 +22,8 @@ Current release builds use ad-hoc signing and are not notarized. [Apple’s guid
 
 To simulate a response for a captured development API, right-click the request or choose **Actions → Create Response Override**. The rule keeps the original scheme, host, and port. Edit the path and query regex, HTTP status, content type and replacement body, or load the body from a local UTF-8 file. For HTTPS, the domain must be inspected and the client must trust the capture CA. Use **Response Overrides** above the request list to manage rules, and **Overridden Only** to filter the list to calls that received a replacement response.
 
+Capture history uses a temporary local database for headers and bodies. The list shows up to 250 requests per page. The session retains up to 100,000 requests, with older records removed sooner if the database reaches its size limit. **Clear** removes the current history. The app discards session history on exit and cleans up abandoned sessions on the next launch. Export any capture you want to keep.
+
 ## Local development and Simulator
 
 - In **Hosts Profiles**, add an entry such as `127.0.0.1:3000 app.example.test` and select **Save and Apply**. TrafficLab uses the port for its proxy routing and manages its own section in `/etc/hosts` after administrator authentication.

@@ -2,6 +2,7 @@ import Foundation
 
 extension CapturedFlow {
     var resourceType: String {
+        if let storedType { return storedType }
         if method == "TLS" { return "TLS" }
         if status == 0 { return L10n.text("Connection Failed") }
         let mime = responseHeaders.first {

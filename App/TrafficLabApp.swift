@@ -31,7 +31,7 @@ struct TrafficLabApp: App {
             CommandGroup(replacing: .printItem) {
                 Button(L10n.text("Print Requests…")) { model.printFlows() }
                     .keyboardShortcut("p")
-                    .disabled(model.filtered.isEmpty)
+                    .disabled(model.filtered.isEmpty || model.searchingBodies)
             }
         }
         Settings { EngineSettings(updates: updates, model: model).frame(width: 640) }
@@ -91,6 +91,8 @@ struct MainView: View {
     @State private var collapsedDomainGroups: Set<String> = []
     @AppStorage("flowNewestAtBottom") private var newestAtBottom = true
     @AppStorage("flowFollowLatest") private var followLatest = false
+    @State private var flowPages: [String: Int] = [:]
+    private let flowPageSize = 250
     @State private var columnSort: [KeyPathComparator<CapturedFlow>] = []
     @AppStorage("trafficTableColumns") private var tableColumns = TableColumnCustomization<CapturedFlow>()
     private static let captureTimeFormatter: DateFormatter = {
@@ -410,8 +412,8 @@ struct MainView: View {
                 Divider()
                 Button(L10n.text("Print Requests or Save as PDF…")) { model.printFlows() }
             } label: { Label(L10n.text("Export"), systemImage: "square.and.arrow.up") }
-                .disabled(model.filtered.isEmpty)
-            Button(L10n.text("Clear")) { model.flows = []; model.selectDomain(""); comparisonBaseline = nil }.disabled(model.flows.isEmpty)
+                .disabled(model.filtered.isEmpty || model.searchingBodies)
+            Button(L10n.text("Clear")) { model.clearCaptureHistory(); model.selectDomain(""); comparisonBaseline = nil; flowPages.removeAll() }.disabled(model.flows.isEmpty)
         }
             HStack(spacing: 8) {
                 ScrollView(.horizontal) {
@@ -442,14 +444,11 @@ struct MainView: View {
                       : L10n.text("Switch the newest-request position to restore capture order and use auto-scroll."))
             }
             HStack(spacing: 8) {
-                let count = model.filteredWithoutResponseOverrides.reduce(into: 0) { count, flow in
-                    if flow.responseOverrideID != nil { count += 1 }
-                }
+                let count = model.overriddenCount
                 Toggle(isOn: Binding(
                     get: { model.showsOverriddenCalls },
                     set: { enabled in
-                        model.showsOverriddenCalls = enabled
-                        model.responseOverrideFilter = nil
+                        model.setOverrideScope(enabled)
                     }
                 )) {
                     Label(L10n.text("Overridden Only · {0}", count), systemImage: "line.3.horizontal.decrease.circle")
@@ -492,8 +491,7 @@ struct MainView: View {
     }
 
     private func showOverriddenCalls(rule: UUID? = nil) {
-        model.showsOverriddenCalls = true
-        model.responseOverrideFilter = rule
+        model.setOverrideScope(true, rule: rule)
         showResponseOverrides = false
     }
 
@@ -581,85 +579,110 @@ struct MainView: View {
             ) {}
         } else {
             let visibleRows = model.filtered
-            let orderedRows = columnSort.isEmpty
-                ? (newestAtBottom ? visibleRows : Array(visibleRows.reversed()))
-                : visibleRows.sorted(using: columnSort)
-            let followTarget = (followLatest && columnSort.isEmpty ? visibleRows.last : nil).map {
-                FlowTableFollow.Target(flowID: $0.id, rowCount: visibleRows.count, newestAtBottom: newestAtBottom)
+            let sorted = model.orderedFlows(using: columnSort)
+            let lastPage = max(0, (visibleRows.count - 1) / flowPageSize)
+            let pageKey = model.showsOverriddenCalls ? (model.responseOverrideFilter?.uuidString ?? "overridden") : "all"
+            let following = followLatest && columnSort.isEmpty
+            let page = following ? (newestAtBottom ? lastPage : 0) :
+                min(lastPage, max(0, flowPages[pageKey] ?? (newestAtBottom && columnSort.isEmpty ? lastPage : 0)))
+            let start = page * flowPageSize
+            let end = min(start + flowPageSize, sorted.count)
+            let orderedRows = newestAtBottom || !columnSort.isEmpty
+                ? Array(sorted[start..<end])
+                : Array(sorted[(sorted.count - end)..<(sorted.count - start)].reversed())
+            let followTarget = (following ? visibleRows.last : nil).map {
+                FlowTableFollow.Target(flowID: $0.id, rowCount: orderedRows.count, newestAtBottom: newestAtBottom)
             }
-            Table(orderedRows,
-                  selection: $model.selection, sortOrder: $columnSort, columnCustomization: $tableColumns) {
-                TableColumn(L10n.text("Method"), value: \.method) { flow in
-                    Text(flow.method).font(.system(.caption, design: .monospaced).weight(.medium))
-                }.width(min: 56, ideal: 68).customizationID("method")
-                TableColumn(L10n.text("Request Path"), value: \.url) { flow in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(flow.path).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                        HStack(spacing: 6) {
-                            Text(flow.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            if flow.responseOverrideID != nil {
-                                Label(L10n.text("Overridden"), systemImage: "arrow.triangle.branch")
-                                    .font(.caption2.weight(.medium))
-                                    .padding(.horizontal, 5).padding(.vertical, 2)
-                                    .background(.quaternary, in: Capsule())
-                                    .fixedSize()
+            VStack(spacing: 0) {
+                Table(orderedRows,
+                      selection: $model.selection, sortOrder: $columnSort, columnCustomization: $tableColumns) {
+                    TableColumn(L10n.text("Method"), value: \.method) { flow in
+                        Text(flow.method).font(.system(.caption, design: .monospaced).weight(.medium))
+                    }.width(min: 56, ideal: 68).customizationID("method")
+                    TableColumn(L10n.text("Request Path"), value: \.url) { flow in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(flow.path).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                            HStack(spacing: 6) {
+                                Text(flow.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                if flow.responseOverrideID != nil {
+                                    Label(L10n.text("Overridden"), systemImage: "arrow.triangle.branch")
+                                        .font(.caption2.weight(.medium))
+                                        .padding(.horizontal, 5).padding(.vertical, 2)
+                                        .background(.quaternary, in: Capsule())
+                                        .fixedSize()
+                                }
                             }
-                        }
-                    }.padding(.vertical, 3)
-                }.width(min: 150, ideal: 370).customizationID("url")
-                TableColumn(L10n.text("Type"), value: \.resourceType) { flow in
-                    Text(flow.resourceType).font(.caption.monospaced())
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.quaternary, in: Capsule())
-                }.width(min: 50, ideal: 65).customizationID("type")
-                TableColumn(L10n.text("Status"), value: \.status) { flow in
-                    Text(flow.status == 0 ? "ERR" : String(flow.status))
-                        .foregroundStyle(flow.status == 0 || flow.status >= 400 ? .red : .primary)
-                }.width(min: 48, ideal: 60).customizationID("status")
-                TableColumn(L10n.text("CDN Cache"), value: \.cacheSummary) { flow in
-                    Text(flow.cacheSummary.isEmpty ? "—" : flow.cacheSummary)
-                        .font(.caption).lineLimit(1)
-                        .help(flow.cacheSummary.isEmpty ? L10n.text("The response has no CDN cache status header.") : flow.cacheSummary)
-                }.width(min: 74, ideal: 130).customizationID("cdnCache")
-                TableColumn(L10n.text("Started"), value: \.timestamp) { flow in captureTime(flow.timestamp) }
-                    .width(min: 82, ideal: 108).customizationID("started")
-                TableColumn(L10n.text("Completed"), value: \.completionSortValue) { flow in captureTime(flow.completedTimestamp) }
-                    .width(min: 82, ideal: 108).customizationID("completed")
-                TableColumn("ms", value: \.durationMs) { flow in
-                    Text(String(format: "%.0f", flow.durationMs)).monospacedDigit()
-                }.width(min: 45, ideal: 58).customizationID("duration")
-                TableColumn(L10n.text("Actions")) { flow in
-                    Menu {
-                        flowActions(flow)
-                    } label: { Image(systemName: "ellipsis.circle").accessibilityLabel(L10n.text("Request Actions")) }
-                    .menuStyle(.borderlessButton)
-                }.width(min: 45, ideal: 55).customizationID("actions")
-            }
-            .contextMenu(forSelectionType: String.self) { ids in
-                if ids.count == 1, let id = ids.first, let flow = orderedRows.first(where: { $0.id == id }) {
-                    flowActions(flow)
+                        }.padding(.vertical, 3)
+                    }.width(min: 150, ideal: 370).customizationID("url")
+                    TableColumn(L10n.text("Type"), value: \.resourceType) { flow in
+                        Text(flow.resourceType).font(.caption.monospaced())
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(.quaternary, in: Capsule())
+                    }.width(min: 50, ideal: 65).customizationID("type")
+                    TableColumn(L10n.text("Status"), value: \.status) { flow in
+                        Text(flow.status == 0 ? "ERR" : String(flow.status))
+                            .foregroundStyle(flow.status == 0 || flow.status >= 400 ? .red : .primary)
+                    }.width(min: 48, ideal: 60).customizationID("status")
+                    TableColumn(L10n.text("CDN Cache"), value: \.cacheSummary) { flow in
+                        Text(flow.cacheSummary.isEmpty ? "—" : flow.cacheSummary)
+                            .font(.caption).lineLimit(1)
+                            .help(flow.cacheSummary.isEmpty ? L10n.text("The response has no CDN cache status header.") : flow.cacheSummary)
+                    }.width(min: 74, ideal: 130).customizationID("cdnCache")
+                    TableColumn(L10n.text("Started"), value: \.timestamp) { flow in captureTime(flow.timestamp) }
+                        .width(min: 82, ideal: 108).customizationID("started")
+                    TableColumn(L10n.text("Completed"), value: \.completionSortValue) { flow in captureTime(flow.completedTimestamp) }
+                        .width(min: 82, ideal: 108).customizationID("completed")
+                    TableColumn("ms", value: \.durationMs) { flow in
+                        Text(String(format: "%.0f", flow.durationMs)).monospacedDigit()
+                    }.width(min: 45, ideal: 58).customizationID("duration")
+                    TableColumn(L10n.text("Actions")) { flow in
+                        Menu {
+                            flowActions(flow)
+                        } label: { Image(systemName: "ellipsis.circle").accessibilityLabel(L10n.text("Request Actions")) }
+                        .menuStyle(.borderlessButton)
+                    }.width(min: 45, ideal: 55).customizationID("actions")
                 }
-            }
-            .background {
-                FlowTableFollow(
-                    target: followTarget,
-                    overriddenRows: Set(orderedRows.indices.filter { orderedRows[$0].responseOverrideID != nil }),
-                    rowCount: orderedRows.count
-                )
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .overlay {
-                if visibleRows.isEmpty {
-                    panelEmptyState(
-                        model.showsOverriddenCalls ? L10n.text("No Overridden Requests to Show") : L10n.text("No Matching Requests"),
-                        icon: "line.3.horizontal.decrease.circle",
-                        description: model.showsOverriddenCalls
-                            ? L10n.text("Send a new request that matches a rule or change the search.")
-                            : L10n.text("Try changing the search or filters.")
-                    ) {
-                        Button(L10n.text("Reset Filters"), action: resetFilters)
+                .contextMenu(forSelectionType: String.self) { ids in
+                    if ids.count == 1, let id = ids.first, let flow = orderedRows.first(where: { $0.id == id }) {
+                        flowActions(flow)
                     }
+                }
+                .background {
+                    FlowTableFollow(
+                        target: followTarget,
+                        overriddenRows: Set(orderedRows.indices.filter { orderedRows[$0].responseOverrideID != nil }),
+                        rowCount: orderedRows.count
+                    )
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .overlay {
+                    if model.searchingBodies && visibleRows.isEmpty {
+                        ProgressView(L10n.text("Searching response bodies…"))
+                    } else if visibleRows.isEmpty {
+                        panelEmptyState(
+                            model.showsOverriddenCalls ? L10n.text("No Overridden Requests to Show") : L10n.text("No Matching Requests"),
+                            icon: "line.3.horizontal.decrease.circle",
+                            description: model.showsOverriddenCalls
+                                ? L10n.text("Send a new request that matches a rule or change the search.")
+                                : L10n.text("Try changing the search or filters.")
+                        ) {
+                            Button(L10n.text("Reset Filters"), action: resetFilters)
+                        }
+                    }
+                }
+                if lastPage > 0 {
+                    HStack {
+                        Button { flowPages[pageKey] = page - 1 } label: { Image(systemName: "chevron.left") }
+                            .accessibilityLabel(L10n.text("Previous Page")).disabled(page == 0 || following)
+                        Text(L10n.text("Page {0} of {1}", page + 1, lastPage + 1)).monospacedDigit()
+                        Button { flowPages[pageKey] = page + 1 } label: { Image(systemName: "chevron.right") }
+                            .accessibilityLabel(L10n.text("Next Page")).disabled(page == lastPage || following)
+                    }
+                    .padding(6)
+                }
+                if model.searchingBodies && !visibleRows.isEmpty {
+                    ProgressView(L10n.text("Searching response bodies…")).controlSize(.small).padding(6)
                 }
             }
         }
@@ -698,24 +721,34 @@ struct MainView: View {
             }
             Button(L10n.text("Show Requests from This Rule")) { showOverriddenCalls(rule: id) }
         } else {
-            Button(L10n.text("Create Response Override…")) { openResponseOverride(for: flow) }
+            Button(L10n.text("Create Response Override…")) {
+                if let detail = model.capturedFlow(flow.id) { openResponseOverride(for: detail) }
+            }
         }
         Button(L10n.text("Set as Comparison Baseline")) {
-            comparisonBaseline = flow
+            comparisonBaseline = model.capturedFlow(flow.id)
             model.status = L10n.text("Baseline set · {0} {1}", flow.method, flow.path)
         }
         if let baseline = comparisonBaseline, baseline.id != flow.id {
             Button(L10n.text("Compare with Baseline…")) {
-                comparison = ResponseComparison(baseline: baseline, current: flow)
+                if let detail = model.capturedFlow(flow.id) {
+                    comparison = ResponseComparison(baseline: baseline, current: detail)
+                }
             }
         }
         if comparisonBaseline != nil {
             Button(L10n.text("Clear Baseline")) { comparisonBaseline = nil }
         }
         Divider()
-        Button(L10n.text("Copy as cURL")) { model.copyCurl(flow) }.disabled(flow.curlArguments == nil)
-        Button(L10n.text("Edit and Resend…")) { requestDraft = RequestDraft(flow: flow) }.disabled(flow.curlArguments == nil)
-        Button(L10n.text("Retry…")) { retryFlow = flow }.disabled(flow.curlArguments == nil || !model.replayAvailable)
+        let canReplay = flow.storedCanReplay ?? (flow.curlArguments != nil)
+        Button(L10n.text("Copy as cURL")) {
+            if let detail = model.capturedFlow(flow.id) { model.copyCurl(detail) }
+        }.disabled(!canReplay)
+        Button(L10n.text("Edit and Resend…")) {
+            if let detail = model.capturedFlow(flow.id) { requestDraft = RequestDraft(flow: detail) }
+        }.disabled(!canReplay)
+        Button(L10n.text("Retry…")) { retryFlow = model.capturedFlow(flow.id) }
+            .disabled(!canReplay || !model.replayAvailable)
     }
 
     private func saveResponseOverrideFromMenu(_ rule: ResponseOverride) throws {

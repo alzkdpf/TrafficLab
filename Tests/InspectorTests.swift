@@ -121,6 +121,60 @@ struct InspectorTests {
         #expect(model.flows.count == 1)
     }
 
+    @Test @MainActor func diskHistoryLoadsDetailsAndPreservesBodySearch() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(storageDirectory: folder, storeCaptureOnDisk: true)
+        let rule = UUID()
+        func send(_ event: [String: Any]) throws {
+            var bytes = Data("TLFLOW ".utf8)
+            bytes.append(try JSONSerialization.data(withJSONObject: event))
+            bytes.append(10)
+            model.receive(bytes)
+        }
+
+        var event = sample
+        event["responseBody"] = "테스트 전용 응답"
+        event["responseOverrideID"] = rule.uuidString
+        try send(event)
+        #expect(model.flows.count == 1)
+        #expect(model.flows.first?.responseBody == "")
+        #expect(model.capturedFlow("flow-1")?.responseBody == "테스트 전용 응답")
+        model.query = "전용"
+        for _ in 0..<50 {
+            if model.filtered.count == 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.filtered.map(\.id) == ["flow-1"])
+        model.showsOverriddenCalls = true
+        model.responseOverrideFilter = rule
+        model.selection = "flow-1"
+        #expect(model.selectedFlow?.responseBody == "테스트 전용 응답")
+
+        model.query = ""
+        event["responseBody"] = "교체된 응답"
+        try send(event)
+        #expect(model.flows.count == 1)
+        #expect(model.selectedFlow?.responseBody == "교체된 응답")
+        for format in ["json", "har", "csv"] {
+            let url = folder.appendingPathComponent("capture." + format)
+            try FlowExporter.write(model.filtered, format: format, to: url, load: model.capturedFlow)
+            let saved = try Data(contentsOf: url)
+            let expected = try model.exportData(format)
+            if format == "csv" {
+                #expect(saved == expected)
+            } else {
+                let actual = try JSONSerialization.jsonObject(with: saved) as? NSObject
+                let original = try JSONSerialization.jsonObject(with: expected) as? NSObject
+                #expect(actual == original)
+            }
+        }
+
+        model.clearCaptureHistory()
+        #expect(model.flows.isEmpty)
+        #expect(model.capturedFlow("flow-1") == nil)
+    }
+
     @Test @MainActor func testCombinedMethodStatusAndSearchFilters() throws {
         let model = try fixture()
         model.query = "API.EXAMPLE"

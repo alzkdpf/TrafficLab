@@ -54,6 +54,7 @@ extension CapturedFlow {
     var cacheEvidence: [CacheEvidence] { CacheEvidence.read(responseHeaders) }
 
     var cacheSummary: String {
+        if let storedCache { return storedCache }
         var seen = Set<String>()
         return cacheEvidence.map { $0.provider + " " + $0.status }
             .filter { seen.insert($0).inserted }.joined(separator: " · ")
