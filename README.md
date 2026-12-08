@@ -20,7 +20,7 @@ Current release builds use ad-hoc signing and are not notarized. [Apple’s guid
 4. Select a request to view headers and bodies. Use **Raw** or **Pretty** for line-numbered source. JSON supports folding, and HTML can be opened as a local preview in your browser.
 5. Export the filtered list as JSON, HAR or CSV, or print it to PDF.
 
-To simulate a response for a loopback URL or a development domain from the active Hosts profile, open the request’s **Actions → Create Response Override**. Edit the path and query regex, HTTP status, content type and replacement body. **Response Overrides** manages the rules. **Overridden Requests** shows the calls that received a replacement response.
+To simulate a response for a loopback URL or a development domain from the active Hosts profile, right-click the request or choose **Actions → Create Response Override**. Edit the path and query regex, HTTP status, content type and replacement body. Use **Response Overrides** above the request list to manage rules, and **Overridden Only** to filter the list to calls that received a replacement response.
 
 ## Local development and Simulator
 

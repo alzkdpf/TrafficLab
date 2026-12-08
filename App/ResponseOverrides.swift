@@ -43,28 +43,55 @@ struct ResponseOverride: Codable, Identifiable {
 
 struct ResponseOverrideEditor: View {
     @ObservedObject var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @State var rule: ResponseOverride
     @State private var error: String?
 
+    private var isEditing: Bool { model.responseOverrides.contains { $0.id == rule.id } }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.text("Response Overrides")).font(.title2.weight(.semibold))
+            Text(isEditing ? L10n.text("Edit Response Override") : L10n.text("Create Response Override"))
+                .font(.title2.weight(.semibold))
             Form {
                 Toggle(L10n.text("Enable Rule"), isOn: $rule.enabled)
                 TextField(L10n.text("Name"), text: $rule.name)
                 LabeledContent(L10n.text("Target"), value: "\(rule.method) \(rule.host)")
-                TextField(L10n.text("Path and Query Regex"), text: $rule.pattern).font(.body.monospaced())
+                TextField(L10n.text("Path and Query Regex"), text: $rule.pattern)
+                    .font(.body.monospaced())
+                    .textFieldStyle(.roundedBorder)
                 TextField(L10n.text("HTTP Status"), value: $rule.status, format: .number)
                 Picker(L10n.text("Body Type"), selection: $rule.contentType) {
                     Text("JSON").tag("application/json")
                     Text("HTML").tag("text/html")
                     Text(L10n.text("Text")).tag("text/plain")
                 }
-                TextEditor(text: $rule.body)
-                    .font(.body.monospaced())
-                    .frame(minHeight: 140)
-                    .accessibilityLabel(L10n.text("Replacement Response Body"))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(L10n.text("Replacement Response Body")).font(.headline)
+                    TextEditor(text: $rule.body)
+                        .font(.body.monospaced())
+                        .scrollContentBackground(.hidden)
+                        .padding(5)
+                        .frame(minHeight: 110)
+                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.45))
+                                .allowsHitTesting(false)
+                        }
+                        .overlay(alignment: .topLeading) {
+                            if rule.body.isEmpty {
+                                Text(L10n.text("Enter a response body…"))
+                                    .font(.body.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, 6)
+                                    .padding(.leading, 10)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityLabel(L10n.text("Replacement Response Body"))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Text(L10n.text("Returns the configured response when the method and host match and the regex matches the entire path and query. Generated rules match every query on the same path."))
                     .font(.caption).foregroundStyle(.secondary)
                 if !rule.valid {
@@ -74,15 +101,16 @@ struct ResponseOverrideEditor: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }.formStyle(.grouped)
             HStack {
-                Button(L10n.text("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L10n.text("Cancel")) { close() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(L10n.text("Save")) {
-                    do { try model.saveResponseOverride(rule); dismiss() }
+                Button(isEditing ? L10n.text("Save Changes") : L10n.text("Save Rule")) {
+                    do { try model.saveResponseOverride(rule); close() }
                     catch { self.error = error.localizedDescription }
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!rule.valid)
             }
-        }.padding(20).frame(width: 590, height: 515)
+        }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

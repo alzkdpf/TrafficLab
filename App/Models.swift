@@ -416,15 +416,22 @@ final class AppModel: ObservableObject {
 
     var project: RegisteredProject? { projects.first { $0.id == projectID } }
     var selectedFlow: CapturedFlow? { filtered.first { $0.id == selection } }
-    var filtered: [CapturedFlow] {
+    var filteredWithoutResponseOverrides: [CapturedFlow] {
         scopedFlows.filter { flow in
             let searchMatches = flow.matchesSearch(query)
             let methodMatches = selectedMethods.isEmpty || selectedMethods.contains(flow.method)
             return searchMatches && methodMatches && Self.statusMatches(flow.status, filter: statusFilter)
                 && (selectedTypes.isEmpty || selectedTypes.contains(flow.resourceType))
                 && matchesDomain(flow)
-                && (!showsOverriddenCalls || flow.responseOverrideID != nil)
-                && (responseOverrideFilter == nil || flow.responseOverrideID == responseOverrideFilter)
+        }
+    }
+
+    var filtered: [CapturedFlow] {
+        let rows = filteredWithoutResponseOverrides
+        guard showsOverriddenCalls else { return rows }
+        return rows.filter { flow in
+            guard let rule = flow.responseOverrideID else { return false }
+            return responseOverrideFilter == nil || responseOverrideFilter == rule
         }
     }
 
@@ -491,7 +498,7 @@ final class AppModel: ObservableObject {
         let offset = min(matched.count, max(0, args["offset"] as? Int ?? 0))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.7", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.8", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]

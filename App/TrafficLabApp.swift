@@ -55,6 +55,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+private struct SidebarTextButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isEnabled ? .primary : .tertiary)
+            .background {
+                if configuration.isPressed {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(Color.accentColor.opacity(0.16))
+                }
+            }
+            .contentShape(Rectangle())
+    }
+}
+
 struct MainView: View {
     @ObservedObject var model: AppModel
     @State private var enablingSimulatorProxy = false
@@ -126,24 +142,10 @@ struct MainView: View {
                                 model.openCaptureBrowser()
                             }
                         } label: {
-                            sidebarActionLabel(L10n.text("Open Capture Chrome"), icon: "globe")
+                            sidebarActionLabel(L10n.text("Open Capture Chrome"))
                         }.disabled(!model.replayAvailable && model.activeHostsProfile?.testURL == nil)
                         Text(L10n.text("Configure the system proxy to capture traffic from regular browser windows."))
                             .font(.caption).foregroundStyle(.secondary)
-                    }
-                    if !model.usesLocalCapture {
-                        Button { showResponseOverrides.toggle() } label: {
-                            sidebarActionLabel(L10n.text("Response Overrides · {0}", model.responseOverrides.count), icon: "line.3.horizontal.decrease.circle")
-                        }
-                        .popover(isPresented: $showResponseOverrides, arrowEdge: .trailing) {
-                            responseOverrideRules
-                        }
-                        Button { showOverriddenCalls() } label: {
-                            sidebarActionLabel(
-                                L10n.text("Overridden Requests · {0}", model.scopedFlows.filter { $0.responseOverrideID != nil }.count),
-                                icon: "arrow.triangle.branch"
-                            )
-                        }
                     }
                     Toggle(isOn: Binding(
                         get: { model.simulatorProxy != nil },
@@ -152,10 +154,9 @@ struct MainView: View {
                             else { model.disableSimulatorProxy() }
                         }
                     )) {
-                        sidebarActionLabel(L10n.text("Simulator Proxy"), icon: "antenna.radiowaves.left.and.right")
+                        sidebarActionLabel(L10n.text("Simulator Proxy"))
                     }
                     .toggleStyle(.switch)
-                    .padding(.leading, 12)
                     .disabled(enablingSimulatorProxy || openingSimulator ||
                               (model.simulatorProxy == nil && simulatorDomains.isEmpty))
                     if enablingSimulatorProxy {
@@ -168,7 +169,7 @@ struct MainView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Button { openSimulator() } label: {
-                        sidebarActionLabel(openingSimulator ? L10n.text("Opening Simulator…") : L10n.text("Open iOS Simulator"), icon: "iphone")
+                        sidebarActionLabel(openingSimulator ? L10n.text("Opening Simulator…") : L10n.text("Open iOS Simulator"))
                     }
                     .disabled(enablingSimulatorProxy || openingSimulator)
                     Text(L10n.text("Trust the capture CA on the client to inspect HTTPS bodies."))
@@ -180,27 +181,26 @@ struct MainView: View {
                             model.alert = L10n.text("Start capture and check whether the public CA file was generated.")
                         }
                     } label: {
-                        sidebarActionLabel(installingCertificate ? L10n.text("Setting Up CA Trust…") : L10n.text("Set Up Capture CA Trust…"),
-                                           icon: "checkmark.shield")
+                        sidebarActionLabel(installingCertificate ? L10n.text("Setting Up CA Trust…") : L10n.text("Set Up Capture CA Trust…"))
                     }.disabled(model.activeCA == nil || installingCertificate)
                     Button {
                         if let url = model.activeCA { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     } label: {
-                        sidebarActionLabel(L10n.text("Show CA File in Finder"), icon: "folder")
+                        sidebarActionLabel(L10n.text("Show CA File in Finder"))
                     }.disabled(model.activeCA == nil)
                     Divider()
-                    Button { showHosts = true } label: { sidebarActionLabel(L10n.text("Hosts Profiles"), icon: "doc.text") }
-                    SettingsLink { sidebarActionLabel(L10n.text("Engine Settings"), icon: "gearshape") }
+                    Button { showHosts = true } label: { sidebarActionLabel(L10n.text("Hosts Profiles")) }
+                    SettingsLink { sidebarActionLabel(L10n.text("Engine Settings")) }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(SidebarTextButtonStyle())
                 .controlSize(.regular)
                 .padding(16)
                 List {
                     Section(L10n.text("Captured Domains")) {
-                        domainButton(L10n.text("All Requests"), host: "", count: model.scopedFlows.count, icon: "tray.full")
+                        domainButton(L10n.text("All Requests"), host: "", count: model.scopedFlows.count)
                         ForEach(model.domainGroups, id: \.domain) { group in
                             if group.hosts.count == 1 && group.hosts.first?.host == group.domain {
-                                domainButton(group.domain, host: group.domain, count: group.count, icon: "globe", group: true)
+                                domainButton(group.domain, host: group.domain, count: group.count, group: true)
                             } else {
                                 DisclosureGroup(isExpanded: Binding(
                                     get: { !collapsedDomainGroups.contains(group.domain) },
@@ -210,10 +210,10 @@ struct MainView: View {
                                     }
                                 )) {
                                     ForEach(group.hosts, id: \.host) { entry in
-                                        domainButton(entry.host, host: entry.host, count: entry.count, icon: "globe")
+                                        domainButton(entry.host, host: entry.host, count: entry.count)
                                     }
                                 } label: {
-                                    domainButton(group.domain, host: group.domain, count: group.count, icon: "folder", group: true)
+                                    domainButton(group.domain, host: group.domain, count: group.count, group: true)
                                 }
                             }
                         }
@@ -268,9 +268,6 @@ struct MainView: View {
             RequestEditor(draft: draft, model: model)
         }
         .sheet(isPresented: $showLocalRules) { LocalRuleEditor(model: model) }
-        .sheet(item: $editingResponseOverride) { rule in
-            ResponseOverrideEditor(model: model, rule: rule)
-        }
         .sheet(item: $certificateToTrust) { certificate in
             VStack(alignment: .leading, spacing: 12) {
                 Text(L10n.text("Trust the TrafficLab CA")).font(.title2.weight(.semibold))
@@ -316,13 +313,13 @@ struct MainView: View {
         }
     }
 
-    private func domainButton(_ title: String, host: String, count: Int, icon: String, group: Bool = false) -> some View {
-        let selected = !model.showsOverriddenCalls && model.selectedDomain == host && model.selectsDomainGroup == group
+    private func domainButton(_ title: String, host: String, count: Int, group: Bool = false) -> some View {
+        let selected = model.selectedDomain == host && model.selectsDomainGroup == group
         return Button {
             model.selectDomain(host, includeSubdomains: group)
         } label: {
             HStack {
-                Label(title, systemImage: icon).lineLimit(1)
+                Text(title).lineLimit(1)
                 Spacer()
                 Text(count.formatted()).monospacedDigit().foregroundStyle(.secondary)
             }
@@ -341,7 +338,7 @@ struct MainView: View {
     private var header: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.showsOverriddenCalls ? L10n.text("Overridden Requests") : model.selectedDomain.isEmpty ? L10n.text("General Capture") : model.selectedDomain)
+                Text(model.selectedDomain.isEmpty ? L10n.text("General Capture") : model.selectedDomain)
                     .font(.title2.weight(.semibold)).lineLimit(1)
                 Text(model.usesLocalCapture ? L10n.text("Direct Mac Capture") : L10n.text("HTTP Proxy · 127.0.0.1:") + String(model.port))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -444,8 +441,35 @@ struct MainView: View {
                       ? L10n.text("Follow the newest request as it arrives.")
                       : L10n.text("Switch the newest-request position to restore capture order and use auto-scroll."))
             }
-            if !model.selectedMethods.isEmpty || !model.selectedTypes.isEmpty || model.statusFilter != "All" || !model.query.isEmpty {
-                Button(L10n.text("Reset Filters"), action: resetFilters).buttonStyle(.link).font(.caption)
+            HStack(spacing: 8) {
+                let count = model.filteredWithoutResponseOverrides.reduce(into: 0) { count, flow in
+                    if flow.responseOverrideID != nil { count += 1 }
+                }
+                Toggle(isOn: Binding(
+                    get: { model.showsOverriddenCalls },
+                    set: { enabled in
+                        model.showsOverriddenCalls = enabled
+                        model.responseOverrideFilter = nil
+                    }
+                )) {
+                    Label(L10n.text("Overridden Only · {0}", count), systemImage: "line.3.horizontal.decrease.circle")
+                }.toggleStyle(.button)
+                Button { showResponseOverrides.toggle() } label: {
+                    Label(L10n.text("Response Overrides · {0}", model.responseOverrides.count),
+                          systemImage: "arrow.triangle.branch")
+                }
+                .popover(isPresented: $showResponseOverrides, arrowEdge: .bottom) { responseOverrideRules }
+                if let rule = model.responseOverrides.first(where: { $0.id == model.responseOverrideFilter }) {
+                    Button { model.responseOverrideFilter = nil } label: {
+                        Label(rule.name, systemImage: "xmark.circle.fill").lineLimit(1)
+                    }
+                    .help(L10n.text("Clear Rule Filter"))
+                }
+                Spacer(minLength: 0)
+                if model.showsOverriddenCalls || !model.selectedMethods.isEmpty || !model.selectedTypes.isEmpty
+                    || model.statusFilter != "All" || !model.query.isEmpty {
+                    Button(L10n.text("Reset Filters"), action: resetFilters).buttonStyle(.link).font(.caption)
+                }
             }
         }.padding(.horizontal, 16).padding(.vertical, 12)
     }
@@ -455,6 +479,8 @@ struct MainView: View {
         model.selectedMethods.removeAll()
         model.selectedTypes.removeAll()
         model.statusFilter = "All"
+        model.showsOverriddenCalls = false
+        model.responseOverrideFilter = nil
     }
 
     private func methodBadge(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -466,7 +492,6 @@ struct MainView: View {
     }
 
     private func showOverriddenCalls(rule: UUID? = nil) {
-        model.selectDomain("")
         model.showsOverriddenCalls = true
         model.responseOverrideFilter = rule
         showResponseOverrides = false
@@ -517,15 +542,11 @@ struct MainView: View {
         }.padding(16).frame(width: 330, alignment: .leading)
     }
 
-    private func sidebarActionLabel(_ title: String, icon: String) -> some View {
-        Label {
-            Text(title)
-                .lineLimit(1)
-        } icon: {
-            Image(systemName: icon)
-                .frame(width: 16)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private func sidebarActionLabel(_ title: String) -> some View {
+        Text(title)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+            .padding(.horizontal, 6)
     }
 
     private func panelEmptyState(
@@ -573,7 +594,16 @@ struct MainView: View {
                 TableColumn(L10n.text("Request Path"), value: \.url) { flow in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(flow.path).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                        Text(flow.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(flow.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            if flow.responseOverrideID != nil {
+                                Label(L10n.text("Overridden"), systemImage: "arrow.triangle.branch")
+                                    .font(.caption2.weight(.medium))
+                                    .padding(.horizontal, 5).padding(.vertical, 2)
+                                    .background(.quaternary, in: Capsule())
+                                    .fixedSize()
+                            }
+                        }
                     }.padding(.vertical, 3)
                 }.width(min: 150, ideal: 370).customizationID("url")
                 TableColumn(L10n.text("Type"), value: \.resourceType) { flow in
@@ -599,33 +629,22 @@ struct MainView: View {
                 }.width(min: 45, ideal: 58).customizationID("duration")
                 TableColumn(L10n.text("Actions")) { flow in
                     Menu {
-                        Button(L10n.text("Set as Comparison Baseline")) {
-                            comparisonBaseline = flow
-                            model.status = L10n.text("Baseline set · {0} {1}", flow.method, flow.path)
-                        }
-                        if let baseline = comparisonBaseline, baseline.id != flow.id {
-                            Button(L10n.text("Compare with Baseline…")) {
-                                comparison = ResponseComparison(baseline: baseline, current: flow)
-                            }
-                        }
-                        if comparisonBaseline != nil {
-                            Button(L10n.text("Clear Baseline")) { comparisonBaseline = nil }
-                        }
-                        Divider()
-                        Button(L10n.text("Create Response Override…")) {
-                            editingResponseOverride = ResponseOverride(flow: flow)
-                        }
-                        .disabled(!model.canOverrideResponse(flow.host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
-                                  || ResponseOverride(flow: flow) == nil)
-                        Button(L10n.text("Copy as cURL")) { model.copyCurl(flow) }.disabled(flow.curlArguments == nil)
-                        Button(L10n.text("Edit and Resend…")) { requestDraft = RequestDraft(flow: flow) }.disabled(flow.curlArguments == nil)
-                        Button(L10n.text("Retry…")) { retryFlow = flow }.disabled(flow.curlArguments == nil || !model.replayAvailable)
+                        flowActions(flow)
                     } label: { Image(systemName: "ellipsis.circle").accessibilityLabel(L10n.text("Request Actions")) }
                     .menuStyle(.borderlessButton)
                 }.width(min: 45, ideal: 55).customizationID("actions")
             }
+            .contextMenu(forSelectionType: String.self) { ids in
+                if ids.count == 1, let id = ids.first, let flow = orderedRows.first(where: { $0.id == id }) {
+                    flowActions(flow)
+                }
+            }
             .background {
-                FlowTableFollow(target: followTarget)
+                FlowTableFollow(
+                    target: followTarget,
+                    overriddenRows: Set(orderedRows.indices.filter { orderedRows[$0].responseOverrideID != nil }),
+                    rowCount: orderedRows.count
+                )
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -643,6 +662,39 @@ struct MainView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func flowActions(_ flow: CapturedFlow) -> some View {
+        if let id = flow.responseOverrideID {
+            if let rule = model.responseOverrides.first(where: { $0.id == id }) {
+                Button(L10n.text("Edit Response Override…")) { editingResponseOverride = rule }
+                Button(rule.enabled ? L10n.text("Disable Response Override") : L10n.text("Enable Response Override")) {
+                    var edited = rule
+                    edited.enabled.toggle()
+                    do { try model.saveResponseOverride(edited) }
+                    catch { model.alert = error.localizedDescription }
+                }
+                Button(L10n.text("Show Requests from This Rule")) { showOverriddenCalls(rule: id) }
+            }
+        } else if let draft = ResponseOverride(flow: flow), model.canOverrideResponse(draft.host) {
+            Button(L10n.text("Create Response Override…")) { editingResponseOverride = draft }
+        }
+        Button(L10n.text("Set as Comparison Baseline")) {
+            comparisonBaseline = flow
+            model.status = L10n.text("Baseline set · {0} {1}", flow.method, flow.path)
+        }
+        if let baseline = comparisonBaseline, baseline.id != flow.id {
+            Button(L10n.text("Compare with Baseline…")) {
+                comparison = ResponseComparison(baseline: baseline, current: flow)
+            }
+        }
+        if comparisonBaseline != nil {
+            Button(L10n.text("Clear Baseline")) { comparisonBaseline = nil }
+        }
+        Divider()
+        Button(L10n.text("Copy as cURL")) { model.copyCurl(flow) }.disabled(flow.curlArguments == nil)
+        Button(L10n.text("Edit and Resend…")) { requestDraft = RequestDraft(flow: flow) }.disabled(flow.curlArguments == nil)
+        Button(L10n.text("Retry…")) { retryFlow = flow }.disabled(flow.curlArguments == nil || !model.replayAvailable)
     }
 
     private func httpURL(_ value: String) -> URL? {
@@ -721,7 +773,10 @@ struct MainView: View {
     }
 
     @ViewBuilder private var inspector: some View {
-        if let flow = model.selectedFlow {
+        if let rule = editingResponseOverride {
+            ResponseOverrideEditor(model: model, close: { editingResponseOverride = nil }, rule: rule)
+                .id(rule.id)
+        } else if let flow = model.selectedFlow {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Label(flow.method, systemImage: "arrow.up.arrow.down").font(.headline)

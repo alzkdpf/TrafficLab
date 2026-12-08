@@ -54,6 +54,10 @@ def check_dmg(dmg, version):
             for path in app.rglob("*"):
                 relative = path.relative_to(app)
                 require(not PRIVATE_DIRS.intersection(relative.parts), f"Unexpected directory: {relative}")
+                require(not {"test", "tests", "testdata", "fixtures"}.intersection(part.lower() for part in relative.parts)
+                        and not path.match("test_*.py") and not path.match("*_test.py")
+                        and path.suffix.lower() != ".xctest",
+                        f"Test file or directory in installer: {relative}")
                 check_file(path, relative)
         finally:
             subprocess.run(["hdiutil", "detach", str(volume), "-quiet"], check=True)

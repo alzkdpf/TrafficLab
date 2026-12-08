@@ -436,3 +436,42 @@ extension InspectorTests {
         #expect((result["result"] as? [[String: Any]])?.count == 1)
     }
 }
+
+extension InspectorTests {
+    @Test @MainActor func overrideFilterCombinesWithDomainAndStatusWithoutChangingThem() throws {
+        let model = isolatedModel()
+        let rule = UUID()
+        let otherRule = UUID()
+
+        func flow(_ id: String, host: String, status: Int, rule: UUID?) throws -> CapturedFlow {
+            var event = sample
+            event["id"] = id
+            event["url"] = "https://" + host + "/orders"
+            event["status"] = status
+            event["responseOverrideID"] = rule?.uuidString
+            return try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: event))
+        }
+
+        model.flows = try [
+            flow("original", host: "api.example.test", status: 503, rule: nil),
+            flow("first", host: "api.example.test", status: 503, rule: rule),
+            flow("second", host: "api.example.test", status: 503, rule: otherRule),
+            flow("different-status", host: "api.example.test", status: 200, rule: rule),
+            flow("different-domain", host: "other.example.test", status: 503, rule: rule),
+        ]
+        model.selectDomain("api.example.test")
+        model.statusFilter = "503"
+        model.query = "orders"
+        model.showsOverriddenCalls = true
+
+        #expect(model.filtered.map(\.id) == ["first", "second"])
+        #expect(model.filteredWithoutResponseOverrides.map(\.id) == ["original", "first", "second"])
+        model.responseOverrideFilter = rule
+        #expect(model.filtered.map(\.id) == ["first"])
+        model.showsOverriddenCalls = false
+        #expect(model.filtered.map(\.id) == ["original", "first", "second"])
+        #expect(model.selectedDomain == "api.example.test")
+        #expect(model.statusFilter == "503")
+        #expect(model.query == "orders")
+    }
+}
