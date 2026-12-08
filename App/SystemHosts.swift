@@ -52,12 +52,12 @@ enum SystemHosts {
             guard let first = fields.first else { continue }
             guard fields.count > 1,
                   let ip = ipAddress(String(first)) ?? HostsRoute(address: String(first)).flatMap({ ipAddress($0.host) }) else {
-                throw failure(L10n.text("Enter a valid IP address and hostname on line {0} of the profile.", index + 1))
+                throw failure(L10n.text("Hosts profile line {0}: use an IP address followed by one or more hostnames. First value: {1}", index + 1, diagnosticValue(first)))
             }
             for field in fields.dropFirst() {
                 let name = normalize(field)
                 guard AppModel.parseCaptureDomains(name) == [name], !name.contains("*") else {
-                    throw failure(L10n.text("Check the hostname on line {0} of the profile.", index + 1))
+                    throw failure(L10n.text("Hosts profile line {0}: {1} is not a valid hostname. Correct it or comment out the line with #.", index + 1, diagnosticValue(field)))
                 }
                 if let addresses = systemAddresses[name] {
                     guard addresses.contains(ip) else {
@@ -75,17 +75,37 @@ enum SystemHosts {
         return unmanaged + separator + ([begin] + applied + [end, ""]).joined(separator: "\n")
     }
 
-    static func apply(profile: String?) async throws {
-        let original = try Data(contentsOf: file)
+    enum ApplyResult {
+        case updated
+        case alreadyApplied
+    }
+
+    @discardableResult
+    static func apply(profile: String?) async throws -> ApplyResult {
+        try await apply(profile: profile, to: file, write: writeWithAuthorization)
+    }
+
+    static func apply(profile: String?, to target: URL,
+                      write: (Data, Data) async throws -> Void) async throws -> ApplyResult {
+        let original = try Data(contentsOf: target)
         guard let current = String(data: original, encoding: .utf8) else {
             throw failure(L10n.text("The /etc/hosts file is not UTF-8 text."))
         }
         let updated = try replacingManagedBlock(in: current, with: profile)
         let data = Data(updated.utf8)
-        guard original != data else { return }
+        guard original != data else { return .alreadyApplied }
         guard data.count <= maximumBytes else { throw failure(L10n.text("The updated /etc/hosts file exceeds 64 KiB.")) }
+
+        try await write(original, data)
+        guard try Data(contentsOf: target) == data else {
+            throw failure(L10n.text("The requested changes could not be verified in /etc/hosts. Check whether another app or device policy is rewriting the file."))
+        }
+        return .updated
+    }
+
+    private static func writeWithAuthorization(original: Data, updated: Data) async throws {
         let fingerprint = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
-        let encoded = data.base64EncodedString()
+        let encoded = updated.base64EncodedString()
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -126,8 +146,13 @@ enum SystemHosts {
         line.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace)
     }
 
-    private static func normalize(_ host: Substring) -> String {
-        host.lowercased().hasSuffix(".") ? String(host.dropLast()).lowercased() : host.lowercased()
+    static func normalize(_ host: Substring) -> String {
+        (host.hasSuffix(".") ? host.dropLast() : host).lowercased()
+    }
+
+    private static func diagnosticValue(_ field: Substring) -> String {
+        let preview = String(field.prefix(160))
+        return String(reflecting: preview + (field.count > 160 ? "…" : ""))
     }
 
     private static func ipAddress(_ value: String) -> String? {

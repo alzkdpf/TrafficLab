@@ -780,7 +780,7 @@ final class AppModel: ObservableObject {
         let limit = min(200, max(1, args["limit"] as? Int ?? 50))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.11", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.12", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]

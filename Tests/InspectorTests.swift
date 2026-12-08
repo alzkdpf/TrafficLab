@@ -75,6 +75,55 @@ struct InspectorTests {
         }
     }
 
+    @Test func systemHostsVerifiesTheFileAfterTheWriterReportsSuccess() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let baseline = Data("127.0.0.1 localhost\n".utf8)
+        try baseline.write(to: file)
+        let profile = "127.0.0.1 local.example.test"
+
+        await #expect(throws: (any Error).self) {
+            try await SystemHosts.apply(profile: profile, to: file) { _, _ in }
+        }
+        #expect(try Data(contentsOf: file) == baseline)
+
+        let result = try await SystemHosts.apply(profile: profile, to: file) { original, updated in
+            #expect(original == baseline)
+            try updated.write(to: file, options: .atomic)
+        }
+        #expect(result == .updated)
+        #expect(try String(contentsOf: file, encoding: .utf8).contains("127.0.0.1\tlocal.example.test"))
+        let repeated = try await SystemHosts.apply(profile: profile, to: file) { _, _ in
+            Issue.record("An already-applied profile should not invoke the writer")
+        }
+        #expect(repeated == .alreadyApplied)
+
+        try await SystemHosts.apply(profile: nil, to: file) { _, updated in
+            try updated.write(to: file, options: .atomic)
+        }
+        #expect(try Data(contentsOf: file) == baseline)
+    }
+
+    @Test func hostsProfileReportsTheInvalidAliasAndAppliesCorrectedAliases() throws {
+        let baseline = "127.0.0.1 localhost\n"
+        let invalid = "# profile\n\n127.0.0.1 api.example.test alias.example$"
+        do {
+            _ = try SystemHosts.replacingManagedBlock(in: baseline, with: invalid)
+            Issue.record("Expected malformed alias to fail validation")
+        } catch {
+            #expect(error.localizedDescription.contains("alias.example$"))
+            #expect(error.localizedDescription.contains("3"))
+        }
+
+        let corrected = "# profile\n\n127.0.0.1 api.example.test ALIAS.example.test."
+        let result = try SystemHosts.replacingManagedBlock(in: baseline, with: corrected)
+        #expect(result.hasPrefix(baseline))
+        #expect(result.contains("127.0.0.1\tapi.example.test"))
+        #expect(result.contains("127.0.0.1\talias.example.test"))
+        let profile = HostsProfile(name: "Development", contents: corrected)
+        #expect(profile.routes["alias.example.test"]?.host == "127.0.0.1")
+    }
+
     @Test func testHostsProfileUsesLocalRoutesAndKeepsItsBrowserURL() {
         let profile = HostsProfile(name: "Development", contents: """
             127.0.0.1:3000 APP.example.test api.example.test # comment

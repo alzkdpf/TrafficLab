@@ -12,7 +12,7 @@ struct HostsProfile: Codable, Identifiable {
             let fields = line.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace)
             guard let address = fields.first, let target = HostsRoute(address: String(address)) else { continue }
             for field in fields.dropFirst() {
-                let host = field.lowercased()
+                let host = SystemHosts.normalize(field)
                 guard host.contains("."), !host.hasSuffix(".local"), !host.contains("*"),
                       AppModel.parseCaptureDomains(host) == [host],
                       host != "trafficlab-probe.invalid" else { continue }

@@ -6,6 +6,7 @@ struct HostsEditor: View {
     @State private var profiles: [HostsProfile] = []
     @State private var selected: UUID?
     @State private var feedback = ""
+    @State private var hasError = false
     @State private var loaded = false
     @State private var applying = false
     @State private var hasSystemProfile = false
@@ -48,7 +49,11 @@ struct HostsEditor: View {
                 }
             }
             HStack {
-                Text(feedback).font(.caption)
+                Text(feedback)
+                    .font(.caption)
+                    .foregroundStyle(hasError ? Color.red : .secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button(L10n.text("Close")) { dismiss() }
                 if hasSystemProfile || model.activeHostsProfile != nil {
@@ -58,6 +63,7 @@ struct HostsEditor: View {
                     .keyboardShortcut("s").disabled(!loaded || applying || selected == nil)
             }
         }.padding(20).frame(width: 760, height: 520).disabled(applying).interactiveDismissDisabled(applying)
+            .onChange(of: selected) { _, _ in feedback = ""; hasError = false }
             .onAppear {
                 do {
                     if FileManager.default.fileExists(atPath: store.path) {
@@ -66,7 +72,7 @@ struct HostsEditor: View {
                     selected = model.activeHostsProfile?.id ?? profiles.first?.id
                     hasSystemProfile = SystemHosts.hasManagedBlock()
                     loaded = true
-                } catch { feedback = L10n.text("Could not read profiles · {0}", error.localizedDescription) }
+                } catch { hasError = true; feedback = L10n.text("Could not read profiles · {0}", error.localizedDescription) }
             }
     }
 
@@ -76,11 +82,14 @@ struct HostsEditor: View {
             let profile = HostsProfile(name: L10n.text("System Hosts Copy"), contents: contents)
             profiles.append(profile)
             selected = profile.id
-        } catch { feedback = L10n.text("Could not read hosts · {0}", error.localizedDescription) }
+        } catch { hasError = true; feedback = L10n.text("Could not read hosts · {0}", error.localizedDescription) }
     }
 
     private func save() {
+        feedback = ""
+        hasError = false
         guard profiles.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+            hasError = true
             feedback = L10n.text("Enter a name for every profile.")
             return
         }
@@ -90,22 +99,29 @@ struct HostsEditor: View {
             defer { applying = false }
             do {
                 let data = try JSONEncoder().encode(profiles)
-                try await SystemHosts.apply(profile: profile.contents)
+                let result = try await SystemHosts.apply(profile: profile.contents)
                 hasSystemProfile = SystemHosts.hasManagedBlock()
                 model.applyHostsProfile(profile)
                 do {
                     try data.write(to: store, options: .atomic)
-                    feedback = L10n.text("{0} · Applied to /etc/hosts", profile.name)
+                    feedback = switch result {
+                    case .updated: L10n.text("{0} · Applied and verified in /etc/hosts", profile.name)
+                    case .alreadyApplied: L10n.text("{0} · Matching entries already present in /etc/hosts", profile.name)
+                    }
                 } catch {
+                    hasError = true
                     feedback = L10n.text("Updated /etc/hosts, but could not save the profile. {0}", error.localizedDescription)
                 }
             } catch {
+                hasError = true
                 feedback = error.localizedDescription
             }
         }
     }
 
     private func removeSystemProfile() {
+        feedback = ""
+        hasError = false
         applying = true
         Task {
             defer { applying = false }
@@ -115,6 +131,7 @@ struct HostsEditor: View {
                 model.applyHostsProfile(nil)
                 feedback = L10n.text("Removed the profile from the system hosts file.")
             } catch {
+                hasError = true
                 feedback = error.localizedDescription
             }
         }

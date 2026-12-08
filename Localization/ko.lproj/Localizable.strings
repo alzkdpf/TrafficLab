@@ -394,3 +394,8 @@
 "Next Page" = "다음 페이지";
 "Page {0} of {1}" = "{0} / {1} 페이지";
 "Could not open capture history. Keeping up to 10,000 requests in memory. {0}" = "캡처 이력을 열지 못했습니다. 메모리에 최대 10,000건을 유지합니다. {0}";
+"Hosts profile line {0}: use an IP address followed by one or more hostnames. First value: {1}" = "프로필 {0}행: IP 주소 뒤에 호스트 이름을 입력하세요. 첫 번째 값: {1}";
+"Hosts profile line {0}: {1} is not a valid hostname. Correct it or comment out the line with #." = "프로필 {0}행: {1}은 올바른 호스트 이름이 아닙니다. 수정하거나 줄 앞에 #을 붙여 주석 처리하세요.";
+"The requested changes could not be verified in /etc/hosts. Check whether another app or device policy is rewriting the file." = "/etc/hosts에서 요청한 변경을 확인하지 못했습니다. 다른 앱이나 기기 관리 정책이 파일을 다시 쓰는지 확인하세요.";
+"{0} · Applied and verified in /etc/hosts" = "{0} · /etc/hosts 적용 및 파일 확인 완료";
+"{0} · Matching entries already present in /etc/hosts" = "{0} · /etc/hosts에 일치하는 항목이 이미 있습니다";
