@@ -97,14 +97,19 @@ enum SystemHosts {
         guard data.count <= maximumBytes else { throw failure(L10n.text("The updated /etc/hosts file exceeds 64 KiB.")) }
 
         try await write(original, data)
-        guard try Data(contentsOf: target) == data else {
-            throw failure(L10n.text("The requested changes could not be verified in /etc/hosts. Check whether another app or device policy is rewriting the file."))
+        let observed = try Data(contentsOf: target)
+        if observed != data {
+            let message = observed == original
+                ? L10n.text("The administrator command completed, but /etc/hosts still contains the original entries. Check for a tool or device policy that restores the file.")
+                : L10n.text("/etc/hosts contains different content after the update. Reopen the Hosts profile and check for concurrent changes.")
+            throw failure(message)
         }
         return .updated
     }
 
     private static func writeWithAuthorization(original: Data, updated: Data) async throws {
-        let fingerprint = SHA256.hash(data: original).map { String(format: "%02x", $0) }.joined()
+        let fingerprint = digest(original)
+        let expected = digest(updated)
         let encoded = updated.base64EncodedString()
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -112,7 +117,7 @@ enum SystemHosts {
                 let task = Process()
                 let messages = Pipe()
                 task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-                task.arguments = ["-e", authorizationScript, "--", fingerprint, encoded]
+                task.arguments = ["-e", authorizationScript, "--", writerScript, fingerprint, expected, encoded]
                 task.standardOutput = messages
                 task.standardError = messages
                 do {
@@ -124,7 +129,13 @@ enum SystemHosts {
                         if details.contains("HOSTS_CHANGED") {
                             throw failure(L10n.text("Another app changed /etc/hosts. Save again."))
                         }
+                        if details.contains("HOSTS_WRITE_MISMATCH") {
+                            throw failure(L10n.text("The administrator command could not verify its write to /etc/hosts. Check the file permissions or device policy."))
+                        }
                         throw failure(L10n.text("Could not update /etc/hosts. {0}", details.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    }
+                    guard details.trimmingCharacters(in: .whitespacesAndNewlines) == "HOSTS_WRITE_VERIFIED" else {
+                        throw failure(L10n.text("The administrator command did not confirm the /etc/hosts update."))
                     }
                     continuation.resume()
                 } catch {
@@ -134,12 +145,44 @@ enum SystemHosts {
         }
     }
 
-    // Only the digest and Base64 data are passed to the fixed, administrator-authorized command.
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
     private static let authorizationScript = #"""
     on run argv
-      set baseCommand to "set -eu; target=/private/etc/hosts; tmp=$(/usr/bin/mktemp /private/etc/.trafficlab-hosts.XXXXXXXX); trap '/bin/rm -f \"$tmp\"' EXIT; /bin/cp -p \"$target\" \"$tmp\"; printf '%s' \"$2\" | /usr/bin/base64 -D > \"$tmp\"; actual=$(/usr/bin/shasum -a 256 \"$target\"); if [ \"${actual%% *}\" != \"$1\" ]; then echo HOSTS_CHANGED >&2; exit 75; fi; /bin/mv -f \"$tmp\" \"$target\"; /usr/bin/dscacheutil -flushcache || true; /usr/bin/killall -HUP mDNSResponder || true"
-      do shell script "/bin/sh -c " & quoted form of baseCommand & " trafficlab-hosts " & quoted form of (item 1 of argv) & " " & quoted form of (item 2 of argv) with administrator privileges
+      do shell script "/bin/sh -c " & quoted form of (item 1 of argv) & " trafficlab-hosts " & quoted form of (item 2 of argv) & " " & quoted form of (item 3 of argv) & " " & quoted form of (item 4 of argv) with administrator privileges
     end run
+    """#
+
+    // Update the existing hosts file in place so open file descriptors,
+    // ownership and ACLs stay attached to the same file. Validate the staged
+    // bytes and the original fingerprint before opening the target for writing.
+    private static let writerScript = #"""
+    set -eu
+    target=/etc/hosts
+    tmp=$(/usr/bin/mktemp /etc/.trafficlab-hosts.XXXXXXXX)
+    trap '/bin/rm -f "$tmp"' EXIT
+    printf '%s' "$3" | /usr/bin/base64 -D > "$tmp"
+    staged=$(/usr/bin/shasum -a 256 "$tmp")
+    if [ "${staged%% *}" != "$2" ]; then
+        echo HOSTS_WRITE_MISMATCH >&2
+        exit 74
+    fi
+    actual=$(/usr/bin/shasum -a 256 "$target")
+    if [ "${actual%% *}" != "$1" ]; then
+        echo HOSTS_CHANGED >&2
+        exit 75
+    fi
+    /bin/cat "$tmp" > "$target"
+    written=$(/usr/bin/shasum -a 256 "$target")
+    if [ "${written%% *}" != "$2" ]; then
+        echo HOSTS_WRITE_MISMATCH >&2
+        exit 74
+    fi
+    /usr/bin/dscacheutil -flushcache >/dev/null 2>&1 || true
+    /usr/bin/killall -HUP mDNSResponder >/dev/null 2>&1 || true
+    printf '%s\n' HOSTS_WRITE_VERIFIED
     """#
 
     private static func fields(in line: String) -> [Substring] {
