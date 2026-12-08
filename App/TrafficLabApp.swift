@@ -71,8 +71,32 @@ private struct SidebarTextButtonStyle: ButtonStyle {
     }
 }
 
+private enum RequestRowDensity: String, CaseIterable, Identifiable {
+    case compact, standard, relaxed
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .compact: L10n.text("Compact")
+        case .standard: L10n.text("Standard")
+        case .relaxed: L10n.text("Relaxed")
+        }
+    }
+
+    var verticalInset: CGFloat {
+        switch self {
+        case .compact: 1
+        case .standard: 3
+        case .relaxed: 8
+        }
+    }
+}
+
 struct MainView: View {
     @ObservedObject var model: AppModel
+    @AppStorage("requestRowDensity") private var rowDensity = RequestRowDensity.standard
+    @State private var showTypeFilters = false
+    @State private var showStatusFilters = false
     @State private var enablingSimulatorProxy = false
     @State private var openingSimulator = false
     @State private var showHosts = false
@@ -100,6 +124,21 @@ struct MainView: View {
         formatter.dateFormat = "HH:mm:ss.SSS"
         return formatter
     }()
+
+    private func flowChip(_ title: String, tint: Color = .secondary) -> some View {
+        Text(title)
+            .font(.system(.caption, design: .monospaced, weight: .medium))
+            .lineLimit(1)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(tint.opacity(0.14), in: Capsule())
+    }
+
+    private func statusChip(_ status: Int) -> some View {
+        let tint: Color = status == 0 || status >= 400 ? .red
+            : status >= 300 ? .orange : status >= 200 ? .green : .secondary
+        return flowChip(status == 0 ? "ERR" : String(status), tint: tint)
+            .accessibilityLabel(status == 0 ? L10n.text("Connection Failed") : L10n.text("HTTP {0}", status))
+    }
 
     private func captureTime(_ timestamp: Double?) -> some View {
         Text(timestamp.map { Self.captureTimeFormatter.string(from: Date(timeIntervalSince1970: $0)) } ?? "—")
@@ -320,16 +359,29 @@ struct MainView: View {
         return Button {
             model.selectDomain(host, includeSubdomains: group)
         } label: {
-            HStack {
-                Text(title).lineLimit(1)
-                Spacer()
-                Text(count.formatted()).monospacedDigit().foregroundStyle(.secondary)
+            HStack(spacing: 7) {
+                Image(systemName: host.isEmpty ? "tray.full" : group ? "folder" : "globe")
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 14)
+                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 6)
+                Text(count.formatted()).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
-            .padding(.vertical, 5)
-            .padding(.horizontal, 6)
+            .frame(minHeight: 26)
+            .padding(.horizontal, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Color.accentColor.opacity(0.18) : Color.clear,
+            .background(selected ? Color.accentColor.opacity(0.16) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 6))
+            .overlay(alignment: .leading) {
+                if selected {
+                    Capsule().fill(Color.accentColor).frame(width: 2, height: 14).accessibilityHidden(true)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -375,36 +427,32 @@ struct MainView: View {
             }.padding(8).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             Button(L10n.text("Search Requests")) { searchFocused = true }.keyboardShortcut("f").hidden()
                 .frame(width: 0, height: 0).accessibilityHidden(true)
-            Menu {
-                Button(L10n.text("All Types")) { model.selectedTypes.removeAll() }
-                Divider()
-                ForEach(model.availableTypes, id: \.self) { type in
-                    Toggle(type, isOn: Binding(
-                        get: { model.selectedTypes.contains(type) },
-                        set: { selected in
-                            if selected { model.selectedTypes.insert(type) }
-                            else { model.selectedTypes.remove(type) }
-                        }
-                    ))
-                }
-            } label: {
-                Label(model.selectedTypes.isEmpty ? L10n.text("Type") : model.selectedTypes.sorted().joined(separator: ", "),
-                      systemImage: "doc")
-                    .lineLimit(1)
+            Button { showTypeFilters.toggle() } label: {
+                Label(filterTitle("Type", count: model.selectedTypes.count), systemImage: "doc")
             }
             .help(L10n.text("Filter by response Content-Type or URL extension"))
             .disabled(model.availableTypes.isEmpty)
-            Picker(L10n.text("Status"), selection: $model.statusFilter) {
-                ForEach(AppModel.statusGroups, id: \.self) { group in
-                    Text(group == "All" ? L10n.text("All") : group == "Errors" ? L10n.text("All Errors") : group).tag(group)
+            .popover(isPresented: $showTypeFilters, arrowEdge: .bottom) {
+                filterOptions(title: L10n.text("Resource Types"), selection: $model.selectedTypes) {
+                    filterGrid(model.availableTypes, selection: $model.selectedTypes) { $0 }
                 }
-                if !model.observedStatusCodes.isEmpty {
-                    Divider()
-                    ForEach(model.observedStatusCodes, id: \.self) { code in
-                        Text(code == 0 ? L10n.text("Connection Failed") : String(code)).tag(String(code))
+            }
+            Button { showStatusFilters.toggle() } label: {
+                Label(filterTitle("Status", count: model.selectedStatuses.count), systemImage: "checkmark.circle")
+            }
+            .popover(isPresented: $showStatusFilters, arrowEdge: .bottom) {
+                filterOptions(title: L10n.text("HTTP Status"), selection: $model.selectedStatuses) {
+                    filterGrid(AppModel.statusGroups.filter { $0 != "All" }, selection: $model.selectedStatuses) {
+                        $0 == "Errors" ? L10n.text("All Errors") : $0
+                    }
+                    if !model.observedStatusCodes.isEmpty {
+                        Divider()
+                        filterGrid(model.observedStatusCodes.map(String.init), selection: $model.selectedStatuses) {
+                            $0 == "0" ? "ERR" : $0
+                        }
                     }
                 }
-            }.frame(width: 125)
+            }
             Menu {
                 Button(L10n.text("Export JSON…")) { model.export("json") }
                 Button(L10n.text("Export HAR…")) { model.export("har") }
@@ -426,22 +474,24 @@ struct MainView: View {
                         }
                     }
                 }.scrollIndicators(.hidden).accessibilityLabel(L10n.text("HTTP Method Filter"))
-                Button {
-                    newestAtBottom.toggle()
-                    columnSort.removeAll()
+                Menu {
+                    Picker(L10n.text("Request Row Density"), selection: $rowDensity) {
+                        ForEach(RequestRowDensity.allCases) { density in
+                            Text(density.title).tag(density)
+                        }
+                    }
+                    Divider()
+                    Button {
+                        newestAtBottom.toggle()
+                        columnSort.removeAll()
+                    } label: {
+                        Label(newestAtBottom ? L10n.text("Newest at Top") : L10n.text("Newest at Bottom"),
+                              systemImage: newestAtBottom ? "arrow.up" : "arrow.down")
+                    }
+                    Toggle(L10n.text("Auto-scroll"), isOn: $followLatest).disabled(!columnSort.isEmpty)
                 } label: {
-                    Label(newestAtBottom ? L10n.text("Newest at Bottom") : L10n.text("Newest at Top"),
-                          systemImage: newestAtBottom ? "arrow.down" : "arrow.up")
+                    Label(L10n.text("List Options"), systemImage: "slider.horizontal.3")
                 }
-                .help(L10n.text("Switch where new requests appear and restore capture order."))
-                Toggle(isOn: $followLatest) {
-                    Label(L10n.text("Auto-scroll"), systemImage: "arrow.up.and.down.text.horizontal")
-                }
-                .toggleStyle(.button)
-                .disabled(!columnSort.isEmpty)
-                .help(columnSort.isEmpty
-                      ? L10n.text("Follow the newest request as it arrives.")
-                      : L10n.text("Switch the newest-request position to restore capture order and use auto-scroll."))
             }
             HStack(spacing: 8) {
                 let count = model.overriddenCount
@@ -466,11 +516,35 @@ struct MainView: View {
                 }
                 Spacer(minLength: 0)
                 if model.showsOverriddenCalls || !model.selectedMethods.isEmpty || !model.selectedTypes.isEmpty
-                    || model.statusFilter != "All" || !model.query.isEmpty {
+                    || !model.selectedStatuses.isEmpty || !model.query.isEmpty {
                     Button(L10n.text("Reset Filters"), action: resetFilters).buttonStyle(.link).font(.caption)
                 }
             }
+            if !model.selectedTypes.isEmpty || !model.selectedStatuses.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(model.selectedTypes.sorted(), id: \.self) { type in
+                            selectedFilterBadge(type) { model.selectedTypes.remove(type) }
+                        }
+                        ForEach(model.selectedStatuses.sorted(), id: \.self) { status in
+                            let title = status == "Errors" ? L10n.text("All Errors") : status == "0" ? "ERR" : status
+                            selectedFilterBadge(title) { model.selectedStatuses.remove(status) }
+                        }
+                    }
+                }.accessibilityLabel(L10n.text("Active Filters"))
+            }
         }.padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    private func selectedFilterBadge(_ title: String, remove: @escaping () -> Void) -> some View {
+        Button(action: remove) {
+            Label(title, systemImage: "xmark")
+                .font(.caption.weight(.medium))
+                .padding(.horizontal, 8).frame(minHeight: 24)
+                .background(Color.accentColor.opacity(0.14), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.text("Remove filter {0}", title))
     }
 
     private func resetFilters() {
@@ -482,11 +556,46 @@ struct MainView: View {
         model.responseOverrideFilter = nil
     }
 
+    private func filterTitle(_ title: String, count: Int) -> String {
+        count == 0 ? L10n.text(title) : L10n.text("{0} · {1}", L10n.text(title), count)
+    }
+
+    private func filterOptions<Content: View>(
+        title: String, selection: Binding<Set<String>>, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Button(L10n.text("Clear Selection")) { selection.wrappedValue.removeAll() }
+                    .disabled(selection.wrappedValue.isEmpty)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10, content: content)
+                    .padding(2)
+            }.frame(maxHeight: 225)
+        }.padding(14).frame(width: 320)
+    }
+
+    private func filterGrid(
+        _ values: [String], selection: Binding<Set<String>>, title: @escaping (String) -> String
+    ) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 83), spacing: 6)], alignment: .leading, spacing: 6) {
+            ForEach(values, id: \.self) { value in
+                methodBadge(title(value), selected: selection.wrappedValue.contains(value)) {
+                    if !selection.wrappedValue.insert(value).inserted { selection.wrappedValue.remove(value) }
+                }.help(title(value))
+            }
+        }
+    }
+
     private func methodBadge(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: selected ? "checkmark.circle.fill" : "circle")
-                .font(.caption.monospaced()).padding(.horizontal, 8).padding(.vertical, 4)
-                .background(selected ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.10), in: Capsule())
+                .font(.caption.weight(selected ? .semibold : .regular))
+                .lineLimit(1)
+                .padding(.horizontal, 8).frame(minHeight: 24)
+                .background(selected ? Color.accentColor.opacity(0.19) : Color.secondary.opacity(0.09), in: Capsule())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -597,31 +706,38 @@ struct MainView: View {
                 Table(orderedRows,
                       selection: $model.selection, sortOrder: $columnSort, columnCustomization: $tableColumns) {
                     TableColumn(L10n.text("Method"), value: \.method) { flow in
-                        Text(flow.method).font(.system(.caption, design: .monospaced).weight(.medium))
+                        flowChip(flow.method, tint: .accentColor)
                     }.width(min: 56, ideal: 68).customizationID("method")
                     TableColumn(L10n.text("Request Path"), value: \.url) { flow in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(flow.path).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                             HStack(spacing: 6) {
-                                Text(flow.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                if flow.responseOverrideID != nil {
-                                    Label(L10n.text("Overridden"), systemImage: "arrow.triangle.branch")
-                                        .font(.caption2.weight(.medium))
-                                        .padding(.horizontal, 5).padding(.vertical, 2)
-                                        .background(.quaternary, in: Capsule())
-                                        .fixedSize()
+                                Text(flow.path).font(.system(.body, design: .monospaced))
+                                    .lineLimit(1).truncationMode(.middle)
+                                if rowDensity == .compact && flow.responseOverrideID != nil {
+                                    Image(systemName: "arrow.triangle.branch")
+                                        .accessibilityLabel(L10n.text("Overridden"))
                                 }
                             }
-                        }.padding(.vertical, 3)
+                            if rowDensity != .compact {
+                                HStack(spacing: 6) {
+                                    Text(flow.host).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    if flow.responseOverrideID != nil {
+                                        Label(L10n.text("Overridden"), systemImage: "arrow.triangle.branch")
+                                            .font(.caption2.weight(.medium))
+                                            .padding(.horizontal, 5).padding(.vertical, 2)
+                                            .background(.quaternary, in: Capsule())
+                                            .fixedSize()
+                                    }
+                                }
+                            }
+                        }.padding(.vertical, rowDensity.verticalInset)
+                            .help(flow.url)
                     }.width(min: 150, ideal: 370).customizationID("url")
                     TableColumn(L10n.text("Type"), value: \.resourceType) { flow in
-                        Text(flow.resourceType).font(.caption.monospaced())
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.quaternary, in: Capsule())
+                        flowChip(flow.resourceType)
                     }.width(min: 50, ideal: 65).customizationID("type")
                     TableColumn(L10n.text("Status"), value: \.status) { flow in
-                        Text(flow.status == 0 ? "ERR" : String(flow.status))
-                            .foregroundStyle(flow.status == 0 || flow.status >= 400 ? .red : .primary)
+                        statusChip(flow.status)
                     }.width(min: 48, ideal: 60).customizationID("status")
                     TableColumn(L10n.text("CDN Cache"), value: \.cacheSummary) { flow in
                         Text(flow.cacheSummary.isEmpty ? "—" : flow.cacheSummary)
@@ -642,6 +758,8 @@ struct MainView: View {
                         .menuStyle(.borderlessButton)
                     }.width(min: 45, ideal: 55).customizationID("actions")
                 }
+                // Recreate the native table so existing rows are measured again.
+                .id(rowDensity)
                 .contextMenu(forSelectionType: String.self) { ids in
                     if ids.count == 1, let id = ids.first, let flow = orderedRows.first(where: { $0.id == id }) {
                         flowActions(flow)
@@ -866,19 +984,32 @@ struct MainView: View {
                 .id(rule.id)
         } else if let flow = model.selectedFlow {
             VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Label(flow.method, systemImage: "arrow.up.arrow.down").font(.headline)
-                    Spacer()
-                    if flow.responseOverrideID != nil {
-                        Text(L10n.text("Overridden Response")).font(.caption).foregroundStyle(.secondary)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        flowChip(flow.method, tint: .accentColor)
+                        statusChip(flow.status)
+                        flowChip(flow.resourceType)
+                        if !flow.cacheSummary.isEmpty { flowChip(flow.cacheSummary) }
+                        if flow.responseOverrideID != nil {
+                            flowChip(L10n.text("Overridden"), tint: .purple)
+                        }
                     }
-                    Text(flow.status == 0 ? L10n.text("Connection Failed") : "HTTP \(flow.status)").font(.headline)
-                }
+                }.scrollIndicators(.hidden)
                 Text(flow.url).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                HStack {
-                    Text("\(String(format: "%.1f", flow.durationMs)) ms")
-                    Text("· \(flow.size) bytes")
-                }.font(.caption).foregroundStyle(.secondary)
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+                    GridRow {
+                        Text(L10n.text("Started")).foregroundStyle(.secondary)
+                        captureTime(flow.timestamp)
+                        Text(L10n.text("Completed")).foregroundStyle(.secondary)
+                        captureTime(flow.completedTimestamp)
+                    }
+                    GridRow {
+                        Text(L10n.text("Duration")).foregroundStyle(.secondary)
+                        Text("\(String(format: "%.1f", flow.durationMs)) ms").monospacedDigit()
+                        Text(L10n.text("Size")).foregroundStyle(.secondary)
+                        Text(ByteCountFormatter.string(fromByteCount: Int64(flow.size), countStyle: .file)).monospacedDigit()
+                    }
+                }.font(.caption)
                 Picker(L10n.text("Details"), selection: $detailTab) {
                     Text(L10n.text("Request")).tag("Request")
                     Text(L10n.text("Response")).tag("Response")
@@ -954,6 +1085,7 @@ struct MainView: View {
 struct EngineSettings: View {
     @ObservedObject var updates: AppUpdates
     @ObservedObject var model: AppModel
+    @AppStorage("requestRowDensity") private var rowDensity = RequestRowDensity.standard
     @State private var connecting = false
     @State private var connectionMessage: String?
 
@@ -962,6 +1094,13 @@ struct EngineSettings: View {
 
     var body: some View {
         Form {
+            Section(L10n.text("Appearance")) {
+                Picker(L10n.text("Request Row Density"), selection: $rowDensity) {
+                    ForEach(RequestRowDensity.allCases) { density in
+                        Text(density.title).tag(density)
+                    }
+                }.pickerStyle(.segmented)
+            }
             Section(L10n.text("App Updates")) {
                 Button(L10n.text("Check for Updates…")) { Task { await updates.check() } }
                     .disabled(updates.busy)

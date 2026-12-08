@@ -226,12 +226,16 @@ final class AppModel: ObservableObject {
         get { selectedMethods.isEmpty ? "All" : selectedMethods.sorted().joined(separator: ",") }
         set { selectedMethods = newValue == "All" ? [] : [newValue] }
     }
-    @Published var statusFilter = "All"
+    @Published var selectedStatuses: Set<String> = []
+    var statusFilter: String {
+        get { selectedStatuses.isEmpty ? "All" : selectedStatuses.sorted().joined(separator: ",") }
+        set { selectedStatuses = newValue == "All" ? [] : [newValue] }
+    }
     static let statusGroups = ["All", "Errors", "1xx", "2xx", "3xx", "4xx", "5xx"]
 
     var observedStatusCodes: [Int] {
         var codes = captureFacets.codes
-        if let selected = Int(statusFilter) { codes.insert(selected) }
+        codes.formUnion(selectedStatuses.compactMap(Int.init))
         return codes.sorted()
     }
 
@@ -598,7 +602,7 @@ final class AppModel: ObservableObject {
         let includesSubdomains: Bool
         let methods: Set<String>
         let types: Set<String>
-        let status: String
+        let statuses: Set<String>
     }
 
     private var scopeKey: ScopeKey {
@@ -638,11 +642,11 @@ final class AppModel: ObservableObject {
     private var filterResult: FilterResult {
         let key = FilterKey(scope: scopeKey, query: query, domain: selectedDomain,
                             includesSubdomains: selectsDomainGroup, methods: selectedMethods,
-                            types: selectedTypes, status: statusFilter)
+                            types: selectedTypes, statuses: selectedStatuses)
         if let filterCache, filterCache.key == key { return filterCache }
         let candidates = scopedFlows.filter { flow in
             (selectedMethods.isEmpty || selectedMethods.contains(flow.method))
-                && Self.statusMatches(flow.status, filter: statusFilter)
+                && (selectedStatuses.isEmpty || selectedStatuses.contains { Self.statusMatches(flow.status, filter: $0) })
                 && (selectedTypes.isEmpty || selectedTypes.contains(flow.resourceType))
                 && matchesDomain(flow)
         }
@@ -783,7 +787,7 @@ final class AppModel: ObservableObject {
         let limit = min(200, max(1, args["limit"] as? Int ?? 50))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.15", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.16", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]

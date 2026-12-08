@@ -279,6 +279,10 @@ struct InspectorTests {
         #expect(model.filtered.count == 1)
         model.statusFilter = "2xx"
         #expect(model.filtered.isEmpty)
+        model.selectedStatuses = ["2xx", "503"]
+        #expect(model.filtered.map(\.status) == [503])
+        model.selectedStatuses.remove("503")
+        #expect(model.filtered.isEmpty)
         model.statusFilter = "All"; model.methodFilter = "GET"
         #expect(model.filtered.isEmpty)
         model.selection = "flow-1"

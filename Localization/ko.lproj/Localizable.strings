@@ -413,3 +413,15 @@
 "Allow Credentialed Requests" = "인증 정보가 포함된 요청 허용";
 "Enter an exact HTTP(S) origin without a path, such as https://app.example.test." = "https://app.example.test처럼 경로가 없는 정확한 HTTP(S) Origin을 입력하세요.";
 "Applies to the replacement response. The server still handles CORS preflight." = "변조 응답에 적용합니다. CORS 사전 요청은 서버가 처리합니다.";
+"Compact" = "촘촘하게";
+"Standard" = "기본";
+"Relaxed" = "넉넉하게";
+"List Options" = "목록 옵션";
+"Request Row Density" = "호출 목록 행 간격";
+"Resource Types" = "리소스 유형";
+"Clear Selection" = "선택 해제";
+"Appearance" = "화면 표시";
+"Active Filters" = "적용 중인 필터";
+"Remove filter {0}" = "{0} 필터 제거";
+"Duration" = "소요 시간";
+"Size" = "크기";
