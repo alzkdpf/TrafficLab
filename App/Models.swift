@@ -446,13 +446,8 @@ final class AppModel: ObservableObject {
     }
 
     var resources: URL {
-        if let path = Bundle.main.resourceURL?.appendingPathComponent("TrafficLab_TrafficLab.bundle"),
-           let bundled = Bundle(url: path), let url = bundled.resourceURL { return url }
-        #if TRAFFICLAB_PACKAGED
-        return Bundle.main.resourceURL!.appendingPathComponent("TrafficLab_TrafficLab.bundle")
-        #else
-        return Bundle.module.resourceURL!
-        #endif
+        let bundle = TrafficLabResources.bundle
+        return bundle.resourceURL ?? bundle.bundleURL
     }
 
     func resource(_ name: String) -> URL {
@@ -496,7 +491,7 @@ final class AppModel: ObservableObject {
         let offset = min(matched.count, max(0, args["offset"] as? Int ?? 0))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.6", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.7", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]

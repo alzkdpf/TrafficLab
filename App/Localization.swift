@@ -1,9 +1,23 @@
 import Foundation
 
+enum TrafficLabResources {
+    static let bundle: Bundle = {
+        if let resources = Bundle.main.resourceURL,
+           let packaged = Bundle(url: resources.appendingPathComponent("TrafficLab_TrafficLab.bundle")) {
+            return packaged
+        }
+        #if TRAFFICLAB_PACKAGED
+        return .main
+        #else
+        return .module
+        #endif
+    }()
+}
+
 enum L10n {
     private static let placeholder = try! NSRegularExpression(pattern: #"\{([0-9]+)\}"#)
 
-    static func text(_ key: String, _ arguments: Any..., bundle: Bundle = .module) -> String {
+    static func text(_ key: String, _ arguments: Any..., bundle: Bundle = TrafficLabResources.bundle) -> String {
         let template = bundle.localizedString(forKey: key, value: key, table: nil)
         guard !arguments.isEmpty else { return template }
         let result = NSMutableString(string: template)

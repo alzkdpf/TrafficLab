@@ -3,9 +3,7 @@ import Foundation
 
 enum DomainGrouping {
     private static let suffixRules: Set<String> = {
-        let bundle = Bundle.main.resourceURL
-            .flatMap { Bundle(url: $0.appendingPathComponent("TrafficLab_TrafficLab.bundle")) }
-            ?? Bundle.module
+        let bundle = TrafficLabResources.bundle
         guard let file = bundle.url(forResource: "public_suffix_list", withExtension: "dat"),
               let data = try? String(contentsOf: file, encoding: .utf8) else { return [] }
         return Set(data.split(whereSeparator: \.isNewline).compactMap { line in
