@@ -665,19 +665,18 @@ struct MainView: View {
     }
 
     @ViewBuilder private func flowActions(_ flow: CapturedFlow) -> some View {
-        if let id = flow.responseOverrideID {
-            if let rule = model.responseOverrides.first(where: { $0.id == id }) {
-                Button(L10n.text("Edit Response Override…")) { editingResponseOverride = rule }
-                Button(rule.enabled ? L10n.text("Disable Response Override") : L10n.text("Enable Response Override")) {
-                    var edited = rule
-                    edited.enabled.toggle()
-                    do { try model.saveResponseOverride(edited) }
-                    catch { model.alert = error.localizedDescription }
-                }
-                Button(L10n.text("Show Requests from This Rule")) { showOverriddenCalls(rule: id) }
+        if let id = flow.responseOverrideID,
+           let rule = model.responseOverrides.first(where: { $0.id == id }) {
+            Button(L10n.text("Edit Response Override…")) { editingResponseOverride = rule }
+            Button(rule.enabled ? L10n.text("Disable Response Override") : L10n.text("Enable Response Override")) {
+                var edited = rule
+                edited.enabled.toggle()
+                do { try model.saveResponseOverride(edited) }
+                catch { model.alert = error.localizedDescription }
             }
-        } else if let draft = ResponseOverride(flow: flow), model.canOverrideResponse(draft.host) {
-            Button(L10n.text("Create Response Override…")) { editingResponseOverride = draft }
+            Button(L10n.text("Show Requests from This Rule")) { showOverriddenCalls(rule: id) }
+        } else {
+            Button(L10n.text("Create Response Override…")) { openResponseOverride(for: flow) }
         }
         Button(L10n.text("Set as Comparison Baseline")) {
             comparisonBaseline = flow
@@ -695,6 +694,22 @@ struct MainView: View {
         Button(L10n.text("Copy as cURL")) { model.copyCurl(flow) }.disabled(flow.curlArguments == nil)
         Button(L10n.text("Edit and Resend…")) { requestDraft = RequestDraft(flow: flow) }.disabled(flow.curlArguments == nil)
         Button(L10n.text("Retry…")) { retryFlow = flow }.disabled(flow.curlArguments == nil || !model.replayAvailable)
+    }
+
+    private func openResponseOverride(for flow: CapturedFlow) {
+        guard !model.usesLocalCapture else {
+            model.alert = L10n.text("Switch to HTTP Proxy capture to create a response override.")
+            return
+        }
+        guard let draft = ResponseOverride(flow: flow) else {
+            model.alert = L10n.text("Select a captured HTTP request with a supported method to create a response override.")
+            return
+        }
+        guard model.canOverrideResponse(draft.host) else {
+            model.alert = L10n.text("Response overrides apply to loopback requests and development domains in the active Hosts profile. Add {0} to a Hosts profile pointing at a local server, or select a loopback request.", draft.host)
+            return
+        }
+        editingResponseOverride = draft
     }
 
     private func httpURL(_ value: String) -> URL? {

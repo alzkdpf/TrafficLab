@@ -2,7 +2,7 @@
 set -euo pipefail
 
 project_root="$(cd "$(dirname "$0")/.." && pwd)"
-output="${1:-$project_root/dist/TrafficLab-0.1.8-macOS-arm64.dmg}"
+output="${1:-$project_root/dist/TrafficLab-0.1.9-macOS-arm64.dmg}"
 if [[ "$(uname -m)" != arm64 ]]; then
     printf '%s\n' 'This installer build requires an Apple Silicon Mac.' >&2
     exit 1

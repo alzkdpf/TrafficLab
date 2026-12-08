@@ -373,3 +373,6 @@
 "Enter a response body…" = "대체할 응답 본문을 입력하세요…";
 "Save Changes" = "변경 사항 저장";
 "Save Rule" = "규칙 저장";
+"Switch to HTTP Proxy capture to create a response override." = "응답 변조 규칙을 만들려면 HTTP 프록시 캡처 방식으로 전환하세요.";
+"Select a captured HTTP request with a supported method to create a response override." = "응답 변조 규칙을 만들려면 지원되는 메서드의 HTTP 요청을 선택하세요.";
+"Response overrides apply to loopback requests and development domains in the active Hosts profile. Add {0} to a Hosts profile pointing at a local server, or select a loopback request." = "응답 변조는 루프백 요청과 활성 Hosts 프로필의 개발 도메인에 적용됩니다. {0}을(를) 로컬 서버에 연결하는 Hosts 프로필에 추가하거나 루프백 요청을 선택하세요.";
