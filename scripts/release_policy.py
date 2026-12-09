@@ -1,7 +1,7 @@
 """File and content checks shared by Git hooks and release verification."""
 import re
 
-PRIVATE_DIRS = {".git", ".build", ".runtime", "dist", "__pycache__", "capture-chrome", "capture-chrome-devtools"}
+PRIVATE_DIRS = {".git", ".build", ".runtime", ".trafficlab-eval", "dist", "__pycache__", "capture-chrome", "capture-chrome-devtools"}
 PRIVATE_NAMES = {".ds_store", ".env", "hosts-profiles.json", "response-overrides.json", "projects.json", "devtoolsactiveport", "cookies", "login data"}
 PRIVATE_EXTENSIONS = {".har", ".key", ".pcap", ".pcapng", ".p12", ".pfx", ".sock", ".sqlite", ".log"}
 PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\r\n]+[A-Za-z0-9+/=]{32,}")

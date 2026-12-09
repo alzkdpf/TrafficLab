@@ -178,6 +178,8 @@ struct ResponseOverrideEditor: View {
                 Toggle(L10n.text("Enable Rule"), isOn: $rule.enabled)
                 TextField(L10n.text("Name"), text: $rule.name)
                 LabeledContent(L10n.text("Target"), value: target)
+                Text(L10n.text("Saved changes apply to new matching requests through TrafficLab. Use Retry or Copy cURL through TrafficLab from the request menu."))
+                    .font(.caption).foregroundStyle(.secondary)
                 if rule.capturedOrigin?.scheme == "https" {
                     Text(L10n.text("Saving an enabled rule starts HTTP Proxy capture and includes this host in Inspect Domains. If needed, TrafficLab will ask you to trust its CA for HTTPS."))
                         .font(.caption).foregroundStyle(.secondary)

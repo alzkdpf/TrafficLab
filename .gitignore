@@ -29,3 +29,6 @@ __pycache__/
 *.dmg
 
 /response-overrides.json
+
+# Local evaluation outcomes and repeated failure history
+/.trafficlab-eval/

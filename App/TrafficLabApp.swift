@@ -1004,6 +1004,9 @@ struct MainView: View {
         Button(L10n.text("Copy as cURL")) {
             if let detail = model.capturedFlow(flow.id) { model.copyCurl(detail) }
         }.disabled(!canReplay)
+        Button(L10n.text("Copy cURL through TrafficLab")) {
+            if let detail = model.capturedFlow(flow.id) { model.copyCurl(detail, throughProxy: true) }
+        }.disabled(!canReplay || model.proxyCurlArguments == nil)
         Button(L10n.text("Edit and Resend…")) {
             if let detail = model.capturedFlow(flow.id) { requestDraft = RequestDraft(flow: detail) }
         }.disabled(!canReplay)

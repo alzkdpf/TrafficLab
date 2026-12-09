@@ -48,8 +48,9 @@ struct CapturedFlow: Codable, Identifiable, Hashable {
     }
     var host: String { storedHost ?? URL(string: url)?.host ?? url }
     var path: String {
-        guard let u = URL(string: url) else { return url }
-        return u.path + (u.query.map { "?" + $0 } ?? "")
+        guard let target = URLComponents(string: url) else { return url }
+        let path = target.percentEncodedPath.isEmpty ? "/" : target.percentEncodedPath
+        return path + (target.percentEncodedQuery.map { "?" + $0 } ?? "")
     }
 }
 
@@ -797,7 +798,7 @@ final class AppModel: ObservableObject {
         let limit = min(200, max(1, args["limit"] as? Int ?? 50))
         switch method {
         case "app_status":
-            return ["result": ["version": "0.1.17", "capturing": capturing, "engineReady": engineReady,
+            return ["result": ["version": "0.1.18", "capturing": capturing, "engineReady": engineReady,
                 "flowCount": flows.count, "visibleCount": filtered.count, "mcp": mcpStatus]]
         case "projects_list":
             return ["result": projects.map { ["id": $0.id, "name": $0.name] }]

@@ -367,6 +367,17 @@ struct InspectorTests {
         #expect(CapturedFlow.displayBody("{\"a\":1}", pretty: true).contains("\n"))
         #expect(CapturedFlow.displayBody("plain text", pretty: true) == "plain text")
     }
+
+    @Test func replayShowsExactPathAndQuotesProxyArguments() throws {
+        var request = sample
+        request["url"] = "https://example.test/api%2Fitems/?q=a%20b"
+        let flow = try JSONDecoder().decode(CapturedFlow.self, from: JSONSerialization.data(withJSONObject: request))
+        #expect(flow.path == "/api%2Fitems/?q=a%20b")
+        let command = CapturedFlow.curlCommand(for: [
+            "--noproxy", "", "--cacert", "/tmp/TrafficLab's CA.pem"
+        ])
+        #expect(command == #"curl '--noproxy' '' '--cacert' '/tmp/TrafficLab'\''s CA.pem'"#)
+    }
     @Test @MainActor func testCaptureDomainParsing() {
         #expect(AppModel.parseCaptureDomains("WWW.ALPHA.TEST, localhost, www.alpha.test") == ["localhost", "www.alpha.test"])
         #expect(AppModel.parseCaptureDomains("*.alpha.test") == ["*.alpha.test"]

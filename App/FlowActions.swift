@@ -16,10 +16,8 @@ extension CapturedFlow {
         return Self.requestArguments(url: url, method: method, headers: requestHeaders, body: requestBody)
     }
 
-    var curlCommand: String? {
-        curlArguments.map { args in
-            "curl " + args.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
-        }
+    static func curlCommand(for arguments: [String]) -> String {
+        "curl " + arguments.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
     }
 
     static func requestArguments(url: String, method: String, headers: [[String]], body: String) -> [String]? {
@@ -49,11 +47,23 @@ extension CapturedFlow {
 }
 
 extension AppModel {
-    func copyCurl(_ flow: CapturedFlow) {
-        guard let command = flow.curlCommand else { return }
+    var proxyCurlArguments: [String]? {
+        guard replayAvailable, let ca = activeCA else { return nil }
+        return ["--proxy", "http://127.0.0.1:\(port)", "--noproxy", "", "--cacert", ca.path]
+    }
+
+    func copyCurl(_ flow: CapturedFlow, throughProxy: Bool = false) {
+        guard let arguments = flow.curlArguments else { return }
+        let routing: [String]
+        if throughProxy {
+            guard let proxyCurlArguments else { return }
+            routing = proxyCurlArguments
+        } else {
+            routing = []
+        }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(command, forType: .string)
-        status = L10n.text("Copied the cURL command.")
+        NSPasteboard.general.setString(CapturedFlow.curlCommand(for: arguments + routing), forType: .string)
+        status = L10n.text(throughProxy ? "Copied cURL through TrafficLab." : "Copied the cURL command.")
     }
 
     func retry(_ flow: CapturedFlow) {
@@ -62,11 +72,10 @@ extension AppModel {
     }
 
     func sendRequest(_ args: [String]) {
-        guard replayAvailable, let ca = activeCA else { return }
+        guard let proxyCurlArguments else { return }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        process.arguments = args + ["--proxy", "http://127.0.0.1:\(port)", "--noproxy", "",
-                                    "--cacert", ca.path, "--silent", "--output", "/dev/null"]
+        process.arguments = args + proxyCurlArguments + ["--silent", "--output", "/dev/null"]
         process.terminationHandler = { [weak self] finished in
             DispatchQueue.main.async {
                 self?.status = finished.terminationStatus == 0

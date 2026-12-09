@@ -454,3 +454,6 @@
 "Received" = "받은 메시지";
 "No WebSocket Messages" = "WebSocket 메시지가 없습니다";
 "Only the first 4 KiB of this message are shown." = "이 메시지의 처음 4 KiB를 표시합니다.";
+"Copy cURL through TrafficLab" = "TrafficLab 경유 cURL 복사";
+"Copied cURL through TrafficLab." = "TrafficLab 경유 cURL 명령을 복사했습니다.";
+"Saved changes apply to new matching requests through TrafficLab. Use Retry or Copy cURL through TrafficLab from the request menu." = "저장한 변경은 TrafficLab을 경유하는 새 요청 중 규칙에 맞는 요청에 적용됩니다. 호출 메뉴에서 재시도하거나 TrafficLab 경유 cURL을 복사하세요.";
